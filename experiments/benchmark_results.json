@@ -1,0 +1,156 @@
+{
+  "target_paper": "arXiv:2607.12288v1 (Hou, Li, Zhu, You & Wang) + github.com/chengqi1223/P3CDA",
+  "trials_per_attack": 1000,
+  "atk1_ck_ake": {
+    "p3cda_corrupt_drone_to_gcs": [
+      1000,
+      1000
+    ],
+    "p3cda_corrupt_gcs_to_drone": [
+      1000,
+      1000
+    ],
+    "p3cda_ephemeral_reveal": [
+      1000,
+      1000
+    ],
+    "sf_p3cda_eck_fresh": [
+      0,
+      1000
+    ],
+    "sf_p3cda_kci": [
+      0,
+      1000
+    ],
+    "sf_p3cda_ephemeral_reveal": [
+      0,
+      1000
+    ]
+  },
+  "atk2_pfs": {
+    "p3cda_historical_key_recovery": [
+      1000,
+      1000
+    ],
+    "sf_p3cda_historical_key_recovery": [
+      0,
+      1000
+    ]
+  },
+  "atk3_insider": {
+    "p3cda_paper_msk_extraction": [
+      1000,
+      1000
+    ],
+    "p3cda_paper_rogue_gcs_forgery": [
+      1000,
+      1000
+    ],
+    "p3cda_paper_global_deanonymization": [
+      1000,
+      1000
+    ],
+    "p3cda_code_rroot_chameleon_forgery": [
+      1000,
+      1000
+    ],
+    "sf_p3cda_msk_extraction": [
+      0,
+      1000
+    ],
+    "sf_p3cda_rroot_leaked_chameleon_forgery": [
+      0,
+      1000
+    ]
+  },
+  "atk4_revocation_and_privacy": {
+    "batch_sizes": [
+      2,
+      4,
+      8,
+      16
+    ],
+    "p3cda_paper_surviving_siblings": [
+      500,
+      1500,
+      3500,
+      7500
+    ],
+    "p3cda_paper_total_siblings": [
+      500,
+      1500,
+      3500,
+      7500
+    ],
+    "sf_p3cda_surviving_tokens": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "p3cda_merkle_pad_reuse_linked": [
+      1000,
+      1000
+    ],
+    "sf_p3cda_merkle_linked": [
+      0,
+      1000
+    ],
+    "p3cda_undefined_t6_rejects": [
+      500,
+      500
+    ],
+    "sf_p3cda_honest_accepts": [
+      500,
+      500
+    ],
+    "sf_p3cda_conditional_trace": [
+      500,
+      500
+    ]
+  },
+  "latency_ms": {
+    "sf_reg_n16_ms": 1.653,
+    "sf_cda_req_ms": 0.079,
+    "sf_cda_resp_ms": 0.6354,
+    "sf_cda_fin_ms": 0.3604,
+    "sf_cda_total_ms": 1.0748,
+    "p3cda_code_dea_rev_ms": [
+      1.2571,
+      2.5493,
+      5.0069,
+      9.9931
+    ],
+    "p3cda_code_honest_drone_8tok_upd_ms": [
+      8.7365,
+      17.6413,
+      35.0954,
+      69.3399
+    ],
+    "sf_p3cda_dea_rev_ms": [
+      0.0801,
+      0.0796,
+      0.0802,
+      0.0781
+    ],
+    "sf_p3cda_gcs_rev_ms": [
+      0.136,
+      0.1339,
+      0.136,
+      0.132
+    ],
+    "sf_p3cda_honest_drone_upd_ms": [
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "wire_bytes": {
+    "p3cda_cda_req_resp_bn254_bytes": 542,
+    "sf_p3cda_cda_req_resp_ed25519_bytes": 306,
+    "p3cda_code_rev_broadcast_m8_bytes": 1416,
+    "sf_p3cda_rev_broadcast_m8_bytes": 96
+  },
+  "environment": "Single-core native C11 benchmark (clang 22.1.4 -O3, prime-order Ed25519 subgroup G_L)"
+}

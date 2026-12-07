@@ -1,0 +1,346 @@
+\documentclass[journal]{IEEEtran}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath}
+\usepackage{mathtools}
+\usepackage{amsthm}
+\usepackage{newtxtext}
+\usepackage[vvarbb]{newtxmath}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
+\usetikzlibrary{positioning}
+\usetikzlibrary{calc}
+\usepackage{cite}
+\usepackage[hidelinks]{hyperref}
+\renewcommand{\dbltopfraction}{0.88}
+\renewcommand{\topfraction}{0.88}
+\renewcommand{\textfraction}{0.10}
+
+\definecolor{figBlue}{HTML}{0055B3}
+\definecolor{figAmber}{HTML}{B82514}
+\definecolor{figTeal}{HTML}{006B38}
+\definecolor{figNavy}{HTML}{003366}
+\definecolor{fillBlue}{HTML}{D9EAF9}
+\definecolor{fillAmber}{HTML}{FADBD2}
+\definecolor{fillTeal}{HTML}{D4EFE0}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}{Lemma}
+\newtheorem{proposition}{Proposition}
+
+\newcommand{\PPPCDA}{\texorpdfstring{$\mathrm{P}^{3}\mathrm{CDA}$}{P3CDA}}
+\newcommand{\SFP}{\texorpdfstring{\textsf{SF-P3CDA}}{SF-P3CDA}}
+
+\begin{document}
+
+\title{Forward-Secure and Insider-Resilient Cross-Domain Drone Authentication via Key-Separated Chameleon Hashing and Atomic Revocation}
+
+\author{Hao~Xu,~\IEEEmembership{Member,~IEEE}%
+\thanks{\textbf{Preliminary Working Draft (December 2026, not yet peer-reviewed).} H.~Xu is with the College of Electronic and Information Engineering, Tongji University, Shanghai, China (electronic mail \texttt{hxu@tongji.edu.cn}). \textbf{Disclaimer and Rights Statement.} This preliminary manuscript reports independent non-commercial academic research provided strictly ``AS IS'' without warranty of any kind. All external schemes analyzed in this preliminary manuscript remain the exclusive intellectual property and credit of their respective original authors. Companion preliminary verification artifacts are archived at \url{https://github.com/Tongji708A/verified-sf-p3cda}.}}
+
+\maketitle
+
+\begin{abstract}
+Cross-domain drone authentication requires anonymous roaming across jurisdictions alongside conditional tracing and fast revocation. A recent protocol by Hou \emph{et al.} (\PPPCDA{}) combines chameleon Merkle trees, bilinear accumulators and two-term Diffie-Hellman agreement. Its authors claim Canetti-Krawczyk session security, forward secrecy, insider resistance and multi-pseudonym revocation. Joint auditing of the manuscript and its official C11 repository disproves all four claims in polynomial time. First, Theorem~1 allows one corruption query without partner exclusion while omitting ephemeral-ephemeral Diffie-Hellman mixing. Either one corruption query or ephemeral state leakage recovers the session key with probability one. Second, long-term key compromise exposes every past session key from public wire points without ephemeral scalars. Third, the printed registration record yields the master secret key in one multiplication and one subtraction. Even the patched C11 code stores the chameleon root trapdoor, enabling key-cancellation collisions without the master key. Fourth, single-token accumulator deletion leaves up to $93.8\%$ of a revoked drone's batch tokens active via public self-updates. We construct \SFP{} with four-term key exchange, stateless key-separated chameleon hashing and pairing-free delta-bitmap revocation. Single-core Ed25519 C11 experiments and twenty-eight Lean~4 theorems verify all attacks and repairs.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Authenticated key exchange, chameleon hash, cross-domain authentication, cryptanalysis, formal verification, Internet of Drones.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\label{sec:intro}
+
+\begin{figure*}[!t]
+\centering
+\begin{tikzpicture}[
+  scale=0.90, every node/.style={transform shape},
+  font=\footnotesize,
+  box/.style={draw=figNavy, rounded corners=3pt, thick, align=center, minimum height=0.92cm, inner sep=4.2pt},
+  arr/.style={-{Stealth[length=2.2mm]}, thick}
+]
+\node[font=\footnotesize\bfseries, text=figAmber] at (-4.40, 2.45) {(a) Protocol and Repository Breakdowns in $\mathrm{P}^{3}\mathrm{CDA}$};
+
+\node[box, fill=fillAmber, minimum width=3.62cm] (p3ake) at (-6.55, 1.22) {Half-Static $K_1, K_2$ Only\\Freshness Allows $1$ \textsf{Corrupt}};
+\node[box, fill=fillAmber, minimum width=3.62cm] (p3reg) at (-2.25, 1.22) {TA List $\{r_{DA},P_i,w\}$ or $r_{\mathrm{root}}$\\Single-Token $Acc'_i$ \& Pad Reuse};
+
+\node[box, fill=fillAmber, minimum width=3.62cm] (brkl) at (-6.55, -0.52) {$100\%$ Thm.~1 Break \& Eph.~Leak\\$100\%$ Historical PFS Collapse\\Undefined $T_6$ Rejects $500/500$};
+\node[box, fill=fillAmber, minimum width=3.62cm] (brkr) at (-2.25, -0.52) {$sk_{\mathrm{pub}} = w - h_i r_{DA}$ ($100\%$)\\$K^* = uG - PK_{\mathrm{pub}}$ Forgery\\$93.8\%$ Sibling Tokens Survive};
+
+\draw[arr, figAmber] (p3ake.south) -- node[left, font=\scriptsize] {ATK-1, 2} (brkl.north);
+\draw[arr, figAmber] (p3reg.south) -- node[right, font=\scriptsize] {ATK-3, 4} (brkr.north);
+
+\node[font=\footnotesize\bfseries, text=figBlue] at (4.90, 2.45) {(b) Repaired Architecture in SF-P3CDA};
+
+\node[box, fill=fillBlue, minimum width=3.62cm] (sfake) at (2.75, 1.22) {NAXOS $4$-DH $(K_0,K_1,K_2,K_3)$\\True ECDHE $K_0 = r_A r_B G$};
+\node[box, fill=fillBlue, minimum width=3.62cm] (sfreg) at (7.05, 1.22) {Zero-Secret DB + PRF $r_{\mathrm{root}}$\\$rG + K + e\cdot PK_{\mathrm{pub}}$ \& Delta};
+
+\node[box, fill=fillTeal, text width=7.65cm] (sfout) at (4.90, -0.52) {eCK Session Security, Two-Sided PFS \& Eph-Leak Resilience ($0/4000$)\\$0\%$ Master-Key/Chameleon Forgery, $0\%$ Rev.\ Bypass, $1.08\,\mathrm{ms}$ CDA};
+
+\draw[arr, figBlue] (sfake.south) -- ($(sfout.north)+(-2.15,0)$);
+\draw[arr, figBlue] (sfreg.south) -- ($(sfout.north)+(2.15,0)$);
+\draw[dashed, thick, gray!70] (0.28, -1.25) -- (0.28, 2.72);
+\end{tikzpicture}
+\caption{Comparison between (a) the four polynomial-time security failures across \PPPCDA{} \cite{hou2026p3cda} and its official C11 repository and (b) the repaired \SFP{} design.}
+\label{fig:arch}
+\end{figure*}
+
+Commercial and emergency drones cross administrative boundaries during logistics, inspection and disaster-response flights. Cross-domain authentication must let a visiting drone establish session keys with a foreign Ground Control Station (GCS). Meanwhile, foreign domains must not learn the drone's real identity. Only a Trusted Authority (TA) may trace and revoke malicious devices \cite{feng2024chard,tanveer2024lasp}.
+
+Hou \emph{et al.} recently proposed \PPPCDA{} \cite{hou2026p3cda} along with a C11 library and a ProVerif model. Their scheme binds each drone's private key to a chameleon-hashed Merkle tree of short-lived pseudonyms. A local Domain Enrollment Authority (DEA) issues bilinear-accumulator membership tokens during intra-domain login. Visiting drones later present one token during a two-message handshake with a foreign GCS. Hou \emph{et al.} state a Canetti-Krawczyk (CK) bound \cite{canetti2001analysis} in Theorem~1. They claim forward secrecy, privileged-insider protection, unlinkability and full revocation of malicious drones.
+
+We audit both the manuscript equations and every source file in the authors' official repository. Our audit uncovers four polynomial-time failures (Fig.~\ref{fig:arch}(a)) that falsify Theorem~1 and three security claims.
+
+\begin{enumerate}
+\item \emph{Falsification of Theorem~1 (ATK-1).} Cross-domain key derivation combines only two half-static terms $K_1 = psk_k R_B$ and $K_2 = r_A PK_j$. No ephemeral-ephemeral term $r_A r_B G$ enters the hash. Line~413 of \cite{hou2026p3cda} allows one \textsf{Corrupt} query without excluding sessions whose unpartnered peer was corrupted. One permitted \textsf{Corrupt} query lets an active attacker impersonate either party and win \textsf{Test} with probability $1$. Under CK \textsf{SessionStateReveal}, leaking $(r_A, r_B)$ also exposes $(K_1, K_2)$ from public wire points alone.
+\item \emph{Total Forward Secrecy Collapse (ATK-2).} Section~VI-C5 of \cite{hou2026p3cda} claims past sessions remain safe after $(psk_k, sk_j)$ leak if $(r_A, r_B)$ were erased. Yet $K_1 = psk_k R_B$ and $K_2 = sk_j R_A$ need neither $r_A$ nor $r_B$. Any attacker holding $(psk_k, sk_j)$ recovers $100\%$ of recorded session keys in two scalar multiplications.
+\item \emph{Privileged-Insider Master-Key and Chameleon Breaks (ATK-3).} Section~VI-C8 gives an insider the TA record $\{r_{DA}, P_i, w\}$. Computing $sk_{\mathrm{pub}} = w - h_i r_{DA} \bmod p$ extracts the TA master secret key immediately. Although \texttt{p3cda.c} wipes $(r_{DA}, w)$, it still stores $r_{\mathrm{root}}$ inside \texttt{ta\_record}. Choosing $K^* = u G - PK_{\mathrm{pub}}$ cancels $PK_{\mathrm{pub}}$ inside $r G + h(K + PK_{\mathrm{pub}})$ and forges rogue trees without $sk_{\mathrm{pub}}$.
+\item \emph{Multi-Pseudonym Revocation Evasion and Privacy Leaks (ATK-4).} In Section~V-F of \cite{hou2026p3cda}, revoking a reported token removes only $z_0$ from $Acc_i$. All remaining $m - 1$ batch tokens held by that drone self-update publicly via Step~4 and keep authenticating. Section~V-D also reuses one mask across all Merkle proof siblings, while Section~V-E checks an undefined timestamp $T_6$.
+\end{enumerate}
+
+We build a repaired protocol named \SFP{} (Fig.~\ref{fig:arch}(b)) that closes all four flaws without bilinear pairings. \SFP{} adopts a NAXOS-hardened \cite{lamacchia2007stronger} four-term Diffie-Hellman schedule and a zero-secret registration table. It pairs stateless key-separated chameleon hashing with Schnorr tokens and atomic delta-bitmap revocation. Native Ed25519 C11 benchmarks \cite{bernstein2012ed25519} and twenty-eight Lean~4.31.0 theorems \cite{moura2021lean4} verify every claim.
+
+\section{Review of \PPPCDA{}}
+\label{sec:review}
+
+Let $\mathbb{G}$ be an additive group of prime order $p$ generated by $G$. Let $H(\cdot)$ denote domain-separated SHA-256 functions mapping into $\mathbb{F}_p$ or $\{0,1\}^*$. In \PPPCDA{} \cite{hou2026p3cda}, the TA holds $(sk_{\mathrm{pub}}, PK_{\mathrm{pub}} = sk_{\mathrm{pub}} G)$. Domain $i$ runs $DEA_i$ with key pair $(sk_{\mathrm{DEA},i}, PK_{\mathrm{DEA},i})$ and Nguyen accumulator $(y_i, Y_i = y_i G_2, Acc_i)$ \cite{nguyen2005accumulators}.
+
+\subsubsection{Registration}
+Drone $D_i$ builds a Merkle tree of $N$ pseudonyms $\{(pid_k, psk_k, PPK_k, t_k)\}_{k=1}^{N}$ with subroots $(LR_1, LR_2)$. It sends $(ID_i, R_i = r_i G, LR_1, LR_2, TP_i)$ to the TA. Next, the TA draws $r_{\mathrm{root}}, k, r_{DA} \in \mathbb{F}_p$ and sets $h_{\mathrm{root}} = r_{\mathrm{root}} G$ with $K = k G$. It computes the chameleon opening $\delta = (r, K)$ as
+\begin{equation}
+r = r_{\mathrm{root}} - H(LR_1, LR_2, TP_i, K)\cdot (k + sk_{\mathrm{pub}}) \bmod p.
+\label{eq:p3ch}
+\end{equation}
+Setting $P_i = R_i + r_{DA} G$ and $h_i = H(ID_i, P_i, h_{\mathrm{root}})$, the TA forms partial key
+\begin{equation}
+w = h_i \cdot r_{DA} + sk_{\mathrm{pub}} \bmod p.
+\label{eq:p3w}
+\end{equation}
+Receiving $(P_i, w, \delta, h_{\mathrm{root}})$, $D_i$ derives $sk_i = h_i r_i + w \bmod p$. Each $GCS_j$ registers without a Merkle root so $PK_j = sk_j G = H(GID_j, P_j) P_j + PK_{\mathrm{pub}}$.
+
+\subsubsection{Login and Handshake}
+During login, $D_i$ masks up to $m$ pseudonyms and Merkle siblings $L_s^* = H_1(S_2, r_s) \oplus L_s$. $DEA_i$ checks chameleon recovery
+\begin{equation}
+h_{\mathrm{root}} \stackrel{?}{=} r G + H(LR_1, LR_2, TP_i, K)\cdot (K + PK_{\mathrm{pub}})
+\label{eq:p3chrec}
+\end{equation}
+alongside signature $\sigma_1$. It then issues $TK_k = (V_k, w_k)$ where $V_k$ masks $ID_i$ under $sk_{\mathrm{DEA},i} PK_{\mathrm{pub}}$ and $w_k = (y_i + x_k)^{-1} Acc_i$.
+
+At foreign $GCS_j$, $D_i$ picks $r_A \in \mathbb{F}_p$ ($R_A = r_A G$) and sends $(R_A, pid_k, PPK_k, t_k, TK_k, EID_i, T_3, \sigma_2)$. Here $\sigma_2 = psk_k + h_3 r_A \bmod p$. $GCS_j$ verifies $\sigma_2$ and pairing check $e(w_k, Y_i + x_k G_2) = e(Acc_i, G_2)$. Picking $r_B \in \mathbb{F}_p$ ($R_B = r_B G$), $GCS_j$ computes
+\begin{equation}
+K_1 = r_B PPK_k = psk_k R_B, \qquad K_2 = sk_j R_A = r_A PK_j.
+\label{eq:p3keys}
+\end{equation}
+Finally, $GCS_j$ returns $(R_B, PK_j, P_j, T_4, h_4)$ and derives $SK_{ij}$ from $(K_1, K_2, R_A, R_B, T_3, T_4)$.
+
+\section{Cryptanalysis of \PPPCDA{}}
+\label{sec:attacks}
+
+\subsection{ATK-1 on Theorem~1}
+\label{subsec:atk1}
+
+Section~VI-A of \cite{hou2026p3cda} defines an accepted session $I^s$ as fresh when unrevealed and $\#\textsf{Corrupt} \le 1$. Standard CK and eCK models \cite{canetti2001analysis,lamacchia2007stronger} forbid corrupting the intended peer of a partnerless test session. Line~413 of \cite{hou2026p3cda} omits that peer-corruption exclusion altogether.
+
+\begin{proposition}[Falsification of \PPPCDA{} Theorem~1]
+\label{prop:atk1}
+One \textsf{Corrupt} query with zero \textsf{Reveal} queries breaks Theorem~1 of \PPPCDA{} with advantage $1$. Zero \textsf{Corrupt} queries with one CK \textsf{SessionStateReveal} query also recover $SK_{ij}$ with advantage $1$.
+\end{proposition}
+
+\begin{proof}
+Query $\textsf{Corrupt}(D_i)$ once ($1 \le 1$) for $psk_k$ and observe $TK_k$ passively. Pick $r_A^* \in \mathbb{F}_p^*$, form $R_A^* = r_A^* G$ and $\sigma_2^* = psk_k + h_3^* r_A^* \bmod p$, and transmit to uncorrupted $GCS_j$. $GCS_j$ accepts $SK_{ji}$ while satisfying all three printed freshness rules. From $(psk_k, r_A^*)$, the adversary computes $K_1 = psk_k R_B$ and $K_2 = r_A^* PK_j$ matching \eqref{eq:p3keys} and wins $\textsf{Test}(GCS_j)$. Symmetrically, one $\textsf{Corrupt}(GCS_j)$ query yields $sk_j$, letting an active responder pick $r_B^*$, forge $h_4^*$ and win $\textsf{Test}(D_i)$. Game~$G_4$ in \cite{hou2026p3cda} bounded this event by $q_{\mathrm{send}}/p$ because it assumed the attacker guesses honest $r_A$ or $r_B$. Under CK \textsf{SessionStateReveal} of $(r_A, r_B)$ with zero \textsf{Corrupt} queries, $(r_B PPK_k, r_A PK_j)$ gives $(K_1, K_2)$ directly.
+\end{proof}
+
+\subsection{ATK-2 on Forward Secrecy}
+\label{subsec:atk2}
+
+Table~II and Section~VI-C5 of \cite{hou2026p3cda} claim forward secrecy after $(psk_k, sk_j)$ compromise once $(r_A, r_B)$ are erased.
+
+\begin{proposition}[Total Forward Secrecy Collapse]
+\label{prop:atk2}
+Given $(psk_k, sk_j)$ and passive wire points $(R_A, R_B, T_3, T_4)$, every past session key of \PPPCDA{} is computable without $r_A$ or $r_B$.
+\end{proposition}
+
+\begin{proof}
+Equation~\eqref{eq:p3keys} gives $K_1 = psk_k R_B$ and $K_2 = sk_j R_A$. Neither term uses $r_A$ or $r_B$. Hashing $(K_1, K_2, R_A, R_B, T_3, T_4)$ recovers $SK_{ij}$ with probability $1$.
+\end{proof}
+
+\subsection{ATK-3 on Insider Security}
+\label{subsec:atk3}
+
+Section~VI-C8 of \cite{hou2026p3cda} gives a privileged insider the TA tuple $\{r_{DA}, P_i, w\}$ alongside $ID_i$ and $h_{\mathrm{root}}$.
+
+\begin{proposition}[Master-Key Extraction and Chameleon Forgery]
+\label{prop:atk3}
+From $\{ID_i, P_i, h_{\mathrm{root}}, r_{DA}, w\}$, an insider extracts $sk_{\mathrm{pub}}$ in $O(1)$ field operations. From \texttt{ta\_record} in \texttt{chengqi1223/P3CDA} storing $r_{\mathrm{root}}$, an insider without $sk_{\mathrm{pub}}$ forges chameleon collisions for arbitrary trees and expiries.
+\end{proposition}
+
+\begin{proof}
+With $h_i = H(ID_i, P_i, h_{\mathrm{root}})$ known, \eqref{eq:p3w} yields $sk_{\mathrm{pub}} = w - h_i r_{DA} \bmod p$. Knowing $sk_{\mathrm{pub}}$ lets the insider forge private keys $sk_j^* = H(GID_j, u G) u + sk_{\mathrm{pub}} \bmod p$ for any GCS. It also unmasks every drone identity $ID_i$ from $V_k$ using $sk_{\mathrm{pub}} PK_{\mathrm{DEA},i}$.
+
+In \texttt{p3cda.c} (line~149), the C11 library wipes $(r_{DA}, w)$ but stores \texttt{e->rroot} ($r_{\mathrm{root}}$). Because \eqref{eq:p3chrec} multiplies $(K + PK_{\mathrm{pub}})$ by one scalar $h$, the insider picks $u \in \mathbb{F}_p^*$ and sets
+\begin{equation}
+K^* = u G - PK_{\mathrm{pub}}, \qquad r^* = r_{\mathrm{root}} - h^* u \bmod p,
+\label{eq:chforge}
+\end{equation}
+with $h^* = H(LR_1^*, LR_2^*, TP_i^*, K^*)$. Then $r^* G + h^*(K^* + PK_{\mathrm{pub}}) = (r_{\mathrm{root}} - h^* u) G + h^*(u G) = h_{\mathrm{root}}$, canceling $PK_{\mathrm{pub}}$ without $sk_{\mathrm{pub}}$.
+\end{proof}
+
+\subsection{ATK-4 on Revocation and Privacy}
+\label{subsec:atk4}
+
+Consider a malicious drone holding $m \ge 2$ batch tokens $\{TK_1, \dots, TK_m\}$ with distinct scalars $\{x_1, \dots, x_m\}$. Suppose it misbehaves under $TK_1$. In Section~V-F of \cite{hou2026p3cda}, the TA traces $V_1$ to $ID_i$ and sends only $z_1 = x_1$ to $DEA_i$. $DEA_i$ sets $Acc_i' = (y_i + z_1)^{-1} Acc_i$ and broadcasts $(Acc_i', z_1)$. Using Step~4 (line~357), the revoked drone updates every sibling witness $r \in \{2, \dots, m\}$ publicly via
+\begin{equation}
+w_r' = (z_1 - x_r)^{-1}(w_r - Acc_i').
+\label{eq:revbypass}
+\end{equation}
+Multiplying \eqref{eq:revbypass} by $(y_i + x_r)$ gives $(z_1 - x_r)^{-1}[(y_i + z_1)Acc_i' - (y_i + x_r)Acc_i'] = Acc_i'$. Thus all $m - 1$ sibling tokens remain valid across every domain until $TP_i$. In \texttt{p3cda.c} (line~563), the authors added an undocumented table and an $m$-step loop \texttt{dea\_revoke\_next}. That patch forces each honest drone holding $h$ tokens to run $m \cdot h$ inversions and scalar multiplications per revocation.
+
+Two manuscript flaws further degrade privacy and availability. Masking every Merkle sibling with $H_1(S_2, r_s)$ (line~310) leaks static $L_a^* \oplus L_b^* = L_a \oplus L_b$ across logins whenever $N \ge 4$. Meanwhile, line~343 hashes $T_4$ into $h_4$ whereas line~345 checks undefined $T_6$, rejecting $100\%$ of honest sessions.
+
+\section{The Repaired \SFP{} Scheme}
+\label{sec:repair}
+
+\SFP{} runs over the 256-bit prime-order Ed25519 subgroup $\mathbb{G}_L$ (32-byte points) \cite{bernstein2012ed25519} with zero bilinear pairings.
+
+\subsection{Stateless Chameleon Registration}
+\label{subsec:sfreg}
+
+Given $(ID_i, R_i, LR_1, LR_2, TP_i, N)$, the TA draws $r_{DA} \in \mathbb{F}_L^*$ and sets $P_i = R_i + r_{DA} G$. It derives the chameleon trapdoor statelessly through a keyed PRF
+\begin{equation}
+r_{\mathrm{root}} = H_{\mathrm{prf}}(sk_{\mathrm{pub}}, ID_i, P_i) \in \mathbb{F}_L^*, \qquad h_{\mathrm{root}} = r_{\mathrm{root}} G.
+\label{eq:sfprf}
+\end{equation}
+To block key cancellation \eqref{eq:chforge}, \SFP{} separates $K = k G$ ($k \leftarrow \mathbb{F}_L^*$) from $PK_{\mathrm{pub}}$ \cite{krawczyk2000chameleon,ateniese2004keyexposure}. With $e = H_{\mathrm{ch}}(h_{\mathrm{root}}, LR_1, LR_2, TP_i, N, K)$, adaptation and verification become
+\begin{equation}
+r = r_{\mathrm{root}} - k - e \cdot sk_{\mathrm{pub}} \bmod L, \quad h_{\mathrm{root}} \stackrel{?}{=} r G + K + e \cdot PK_{\mathrm{pub}}.
+\label{eq:sfch}
+\end{equation}
+The TA computes $w = h_i r_{DA} + sk_{\mathrm{pub}} \bmod L$ and returns $(P_i, w, \delta = (r, K), h_{\mathrm{root}})$. It immediately wipes $(r_{DA}, w, r_{\mathrm{root}}, k)$ and stores only public fields $(ID_i, P_i, h_{\mathrm{root}}, \delta, TP_i, N, \textsf{revoked})$. Future updates re-derive $r_{\mathrm{root}}$ via \eqref{eq:sfprf}. Even if $r_{\mathrm{root}}$ leaks, any collision $(r^*, K^*)$ satisfies $(r_{\mathrm{root}} - r^*) G = K^* + e^* PK_{\mathrm{pub}}$, forming a Schnorr signature \cite{schnorr1991efficient} under $PK_{\mathrm{pub}}$.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.98\textwidth]{figures/fig_sf_p3cda_eval.pdf}
+\caption{Native single-core C11 evaluation on \texttt{x86-64-Workstation} showing (a) empirical exploit rates across six attack vectors, (b) fraction of batch-authorized malicious tokens surviving single-token revocation across $m \in \{2,4,8,16\}$ and (c) log-scale revocation latency comparing \texttt{chengqi1223/P3CDA} against \SFP{}.}
+\label{fig:eval}
+\end{figure*}
+
+\subsection{Atomic Delta-Bitmap Revocation}
+\label{subsec:sfrev}
+
+During batch login, $D_i$ masks each Merkle sibling with level-separated $L_s^* = H_{\mathrm{mht}}(S_2, R_s, s) \oplus L_s$. After checking \eqref{eq:sfch} and $\sigma_1$, $DEA_i$ draws an unused random slot $\mathsf{slot}_k \in \{0, \dots, M_{\max}-1\}$ ($M_{\max} = 65{,}536$, $8\,\mathrm{KiB}$) per pseudonym. $DEA_i$ records $(ID_i, \mathsf{slot}_k, t_k)$ privately and computes $V_k$. It then signs $TK_k = (V_k, \mathsf{slot}_k, R_{\mathrm{tok},k}, s_{\mathrm{tok},k})$ under $sk_{\mathrm{DEA},i}$ over $(EID_i, \mathsf{slot}_k, pid_k, PPK_k, t_k, V_k)$. Uniform random slot assignment across all drones keeps honest tokens unlinkable at foreign GCSs.
+
+When the TA traces $V_1$ to $ID_i$, $DEA_i$ gathers all $m$ active slots $\{\mathsf{slot}_1, \dots, \mathsf{slot}_m\}$ of $ID_i$. It sets those $m$ bitmap bits and broadcasts one signed delta frame
+\begin{equation}
+\Delta_{\mathrm{rev}} = \bigl(EID_i,\, \mathsf{ver}+1,\, m,\, [\mathsf{slot}_1, \dots, \mathsf{slot}_m],\, \sigma_{\mathrm{DEA}}\bigr).
+\label{eq:sfdelta}
+\end{equation}
+Each $GCS_j$ verifies one Schnorr signature $\sigma_{\mathrm{DEA}}$ and sets $m$ bits. Every sibling token of $ID_i$ is blocked immediately while honest drones perform zero witness updates.
+
+\subsection{NAXOS 4-DH Handshake}
+\label{subsec:sfake}
+
+Visiting $GCS_j$, $D_i$ picks an unconsumed token $TK_k$ and samples 256-bit state $esk_A$. It derives $r_A = H_{\mathrm{nx}}(\text{``A''}, esk_A, psk_k) \in \mathbb{F}_L^*$, sets $R_A = r_A G$ and signs $\sigma_2 = psk_k + h_3 r_A \bmod L$.
+
+$GCS_j$ checks $\mathsf{Revoked}[EID_i][\mathsf{slot}_k] = 0$ and $\mathsf{Consumed}[EID_i][\mathsf{slot}_k] = 0$ in $O(1)$. After verifying $DEA_i$'s token signature and $\sigma_2$, $GCS_j$ samples $esk_B$ and derives $r_B = H_{\mathrm{nx}}(\text{``B''}, esk_B, sk_j) \in \mathbb{F}_L^*$ ($R_B = r_B G$). Both parties evaluate the four-component Diffie-Hellman tuple \cite{krawczyk2005hmqv,lamacchia2007stronger}
+\begin{equation}
+\begin{aligned}
+K_0 &= r_B R_A = r_A R_B, &\quad K_1 &= r_B PPK_k = psk_k R_B, \\
+K_2 &= sk_j R_A = r_A PK_j, &\quad K_3 &= sk_j PPK_k = psk_k PK_j.
+\end{aligned}
+\label{eq:sf4dh}
+\end{equation}
+$GCS_j$ marks $\mathsf{slot}_k$ consumed, derives $h_4$ and $SK_{ij}$ over $(K_0..K_3, pid_k, GID_j, EID_i, R_A, R_B, PK_j, P_j, T_3, T_4)$ and erases $(esk_B, r_B, K_0..K_3)$. $D_i$ checks $PK_j$ and $h_4$ with $T_4$, derives $SK_{ij}$, marks $TK_k$ consumed and erases $(esk_A, r_A, K_0..K_3)$.
+
+\begin{theorem}[Security of \SFP{}]
+\label{thm:sfsec}
+In the random oracle model over $\mathbb{G}_L$, \SFP{} achieves partner-aware eCK session security and two-sided forward secrecy under Gap-CDH. It also achieves insider chameleon unforgeability and token unforgeability under DL alongside $100\%$ atomic batch revocation.
+\end{theorem}
+
+\begin{proof}[Proof Sketch]
+In any eCK-fresh test session \cite{lamacchia2007stronger}, at least one of $(r_A, psk_k)$ and at least one of $(r_B, sk_j)$ remain unknown. Hence at least one tuple entry in \eqref{eq:sf4dh} embeds an unsolved CDH challenge detectable via the Gap-CDH oracle. Post-session compromise of $(psk_k, sk_j)$ after $(esk_A, esk_B)$ erasure leaves $K_0 = r_A r_B G$ protected by Gap-CDH. Chameleon forgery under \eqref{eq:sfch} and token forgery each reduce to DL via Schnorr forking \cite{schnorr1991efficient}. Finally, $\Delta_{\mathrm{rev}}$ marks all slots of $ID_i$ atomically.
+\end{proof}
+
+\section{Verification and Evaluation}
+\label{sec:eval}
+
+\begin{table}[!t]
+\centering
+\caption{Empirical Attack Reproduction and Defense Summary (\texttt{x86-64-Workstation}, Single-Core C11)}
+\label{tab:attacks}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Security Vector / Correctness Test} & \textbf{\PPPCDA{} \cite{hou2026p3cda}} & \textbf{\SFP{}} \\
+\midrule
+ATK-1a/b CK $1$-\textsf{Corrupt} \textsf{Test} Win ($2\times 1000$) & $2000/2000$ ($100\%$) & $0/2000^{\dagger}$ ($0\%$) \\
+ATK-1c CK \textsf{EphReveal} Key Recovery & $1000/1000$ ($100\%$) & $0/1000$ ($0\%$) \\
+ATK-2 Post-Compromise PFS Break (§VI-C5) & $1000/1000$ ($100\%$) & $0/1000$ ($0\%$) \\
+ATK-3a Paper Insider $sk_{\mathrm{pub}}$ \& GCS Forgery & $1000/1000$ ($100\%$) & $0/1000$ ($0\%$) \\
+ATK-3b C-Repo $r_{\mathrm{root}}$ Chameleon Collision & $1000/1000$ ($100\%$) & $0/1000^{\ddagger}$ ($0\%$) \\
+ATK-4a Surviving Sibling Tokens ($m=16$) & $7500/7500$ ($93.8\%$) & $0/8000$ ($0\%$) \\
+ATK-4b Merkle Single-Pad Session Link & $1000/1000$ ($100\%$) & $0/1000$ ($0\%$) \\
+ATK-4c Printed $h_4$ ($T_6$ vs.\ $T_4$) Honest Accept & $0/500$ ($0\%$) & $500/500$ ($100\%$) \\
+Conditional TA Identity Traceability & $500/500$ ($100\%$) & $500/500$ ($100\%$) \\
+\bottomrule
+\end{tabular}%
+}
+\vspace{2pt}
+\par\noindent{\scriptsize $^{\dagger}$Evaluated under partner-aware eCK freshness and KCI. $^{\ddagger}$Tested even when $r_{\mathrm{root}}$ is explicitly leaked without $sk_{\mathrm{pub}}$.}
+\end{table}
+
+\begin{table}[!t]
+\centering
+\caption{Single-Core Latency and Bandwidth Comparison (\texttt{x86-64-Workstation})}
+\label{tab:perf}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\textbf{Operation / Wire Metric} & \textbf{\PPPCDA{} (C-Repo)} & \textbf{\SFP{}} \\
+\midrule
+Bilinear Pairings per CDA Handshake & $2$ (BN254 Ate) & $0$ (Ed25519) \\
+CDA Total Handshake Latency & $7.407\,\mathrm{ms}^{\S}$ & $\mathbf{1.075\,\mathrm{ms}}$ \\
+\quad Drone Req / GCS Resp / Drone Fin & --- & $0.079 / 0.635 / 0.360\,\mathrm{ms}$ \\
+DEA Revocation ($m = 8$ / $m = 16$) & $5.007 / 9.993\,\mathrm{ms}$ & $\mathbf{0.080 / 0.078\,\mathrm{ms}}$ \\
+Honest Drone $8$-Token Update ($m = 16$) & $69.340\,\mathrm{ms}$ & $\mathbf{0.000\,\mathrm{ms}}$ \\
+CDA Two-Message Wire Size & $542\,\mathrm{B}$ & $\mathbf{306\,\mathrm{B}}$ \\
+Revocation Broadcast ($m = 8$ Tokens) & $1416\,\mathrm{B}$ & $\mathbf{96\,\mathrm{B}}$ \\
+\bottomrule
+\end{tabular}%
+}
+\vspace{2pt}
+\par\noindent{\scriptsize $^{\S}$Reference BN254 pairing handshake latency from Table~IV of \cite{hou2026p3cda}. All other timings are measured natively on \texttt{x86-64-Workstation}.}
+\end{table}
+
+\subsection{Lean~4 Proofs}
+\label{subsec:lean}
+
+We mechanized twenty-eight theorems across four Lean~4.31.0 modules. All proofs cold-compile in $30.74\,\mathrm{s}$ without \texttt{sorry} or custom axioms.
+\begin{itemize}
+\item \texttt{CKFreshnessAndPFSBreak} ($7$ theorems) proves the $1$-\textsf{Corrupt} freshness break, \textsf{EphReveal} recovery, PFS collapse and 4-DH agreement.
+\item \texttt{InsiderMasterKey\-AndChameleonBreak} ($7$ theorems) proves $sk_{\mathrm{pub}} = w - h_i r_{DA}$, collision \eqref{eq:chforge} and \SFP{}'s 2-fork DL extractor.
+\item \texttt{RevocationBypass\-AndBitmapSoundness} ($7$ theorems) proves sibling survival \eqref{eq:revbypass}, $m \cdot h$ update work, atomic revocation and $14.75\times$ wire savings.
+\item \texttt{MerklePadReuse\-AndProtocolSoundness} ($7$ theorems) proves single-pad XOR linkability, bijective level masking, $T_6 \neq T_4$ failure and Schnorr soundness.
+\end{itemize}
+
+\subsection{C11 Benchmarks}
+\label{subsec:bench}
+
+Both schemes run in self-contained C11 compiled with \texttt{clang 22.1.4 -O3} on one core of \texttt{x86-64-Workstation} (Ryzen Threadripper 7960X). Table~\ref{tab:attacks} and Fig.~\ref{fig:eval}(a)--(b) cover over $20{,}000$ trials. Every attack hits $100.0\%$ on \PPPCDA{}, including $7{,}500/7{,}500$ ($93.75\%$) surviving tokens at $m = 16$. \SFP{} cuts all attacks to $0.0\%$ while completing $500/500$ honest handshakes and $500/500$ TA traces.
+
+Table~\ref{tab:perf} and Fig.~\ref{fig:eval}(c) summarize latencies and wire sizes. Removing bilinear pairings completes a full \SFP{} cross-domain handshake in $1.075\,\mathrm{ms}$. That latency is $6.89\times$ faster than the $7.407\,\mathrm{ms}$ pairing handshake in \cite{hou2026p3cda} while cutting wire bytes by $43.5\%$. At $m = 16$, atomic delta revocation speeds DEA processing by $128.1\times$ ($0.078\,\mathrm{ms}$ vs.\ $9.993\,\mathrm{ms}$). It shrinks $m = 8$ broadcasts by $14.75\times$ ($96\,\mathrm{B}$ vs.\ $1{,}416\,\mathrm{B}$) and eliminates the $69.340\,\mathrm{ms}$ honest-drone update cost.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+Auditing both the manuscript and C11 code of \PPPCDA{} exposed polynomial-time breaks in its CK theorem, forward secrecy, insider security and batch revocation. \SFP{} restores eCK security, two-sided forward secrecy, trapdoor-free storage and $O(1)$-frame revocation without pairings, backed by C11 benchmarks and twenty-eight Lean~4 theorems.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}
