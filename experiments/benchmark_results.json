@@ -1,156 +1,67 @@
 {
-  "target_paper": "arXiv:2607.12288v1 (Hou, Li, Zhu, You & Wang) + github.com/chengqi1223/P3CDA",
-  "trials_per_attack": 1000,
-  "atk1_ck_ake": {
-    "p3cda_corrupt_drone_to_gcs": [
-      1000,
-      1000
-    ],
-    "p3cda_corrupt_gcs_to_drone": [
-      1000,
-      1000
-    ],
-    "p3cda_ephemeral_reveal": [
-      1000,
-      1000
-    ],
-    "sf_p3cda_eck_fresh": [
-      0,
-      1000
-    ],
-    "sf_p3cda_kci": [
-      0,
-      1000
-    ],
-    "sf_p3cda_ephemeral_reveal": [
-      0,
-      1000
-    ]
+  "environment": "Single-core native C11 simulation (clang -O3 -std=c11, 256-bit prime-order Ed25519 subgroup G_L; does not execute MIRACL Core BN254)",
+  "target_paper": "arXiv:2607.12288v1 (Hou, Li, Zhu, You & Wang) and github.com/chengqi1223/P3CDA",
+  "trials_per_check": 1000,
+  "atk1ab_freshness_definition_check": {
+    "p3cda_literal_line413_corrupt_drone": [1000, 1000],
+    "p3cda_literal_line413_corrupt_gcs": [1000, 1000],
+    "sf_p3cda_literal_line413_corrupt_drone": [1000, 1000],
+    "p3cda_kci_zero_substitute_sanity": [0, 1000],
+    "sf_p3cda_kci_zero_substitute_sanity": [0, 1000]
   },
-  "atk2_pfs": {
-    "p3cda_historical_key_recovery": [
-      1000,
-      1000
-    ],
-    "sf_p3cda_historical_key_recovery": [
-      0,
-      1000
-    ]
+  "atk2_forward_secrecy": {
+    "p3cda_paper_two_key_recovery": [1000, 1000],
+    "p3cda_code_two_key_recovery": [1000, 1000],
+    "sf_p3cda_two_key_schedule_sanity": [0, 1000],
+    "p3cda_drone_only_schedule_sanity": [0, 1000],
+    "sf_p3cda_drone_only_schedule_sanity": [0, 1000]
   },
   "atk3_insider": {
-    "p3cda_paper_msk_extraction": [
-      1000,
-      1000
-    ],
-    "p3cda_paper_rogue_gcs_forgery": [
-      1000,
-      1000
-    ],
-    "p3cda_paper_global_deanonymization": [
-      1000,
-      1000
-    ],
-    "p3cda_code_rroot_chameleon_forgery": [
-      1000,
-      1000
-    ],
-    "sf_p3cda_msk_extraction": [
-      0,
-      1000
-    ],
-    "sf_p3cda_rroot_leaked_chameleon_forgery": [
-      0,
-      1000
-    ]
+    "p3cda_paper_msk_extraction": [1000, 1000],
+    "p3cda_paper_rogue_gcs_forgery": [1000, 1000],
+    "p3cda_paper_global_deanonymization": [1000, 1000],
+    "p3cda_code_stores_rda_w": false,
+    "sf_p3cda_stores_rda_w": false,
+    "p3cda_paper_and_code_rroot_collision": [1000, 1000],
+    "sf_p3cda_rroot_key_cancel_regression": [0, 1000]
   },
   "atk4_revocation_and_privacy": {
-    "batch_sizes": [
-      2,
-      4,
-      8,
-      16
-    ],
-    "p3cda_paper_surviving_siblings": [
-      500,
-      1500,
-      3500,
-      7500
-    ],
-    "p3cda_paper_total_siblings": [
-      500,
-      1500,
-      3500,
-      7500
-    ],
-    "sf_p3cda_surviving_tokens": [
-      0,
-      0,
-      0,
-      0
-    ],
-    "p3cda_merkle_pad_reuse_linked": [
-      1000,
-      1000
-    ],
-    "sf_p3cda_merkle_linked": [
-      0,
-      1000
-    ],
-    "p3cda_undefined_t6_rejects": [
-      500,
-      500
-    ],
-    "sf_p3cda_honest_accepts": [
-      500,
-      500
-    ],
-    "sf_p3cda_conditional_trace": [
-      500,
-      500
-    ]
+    "batch_sizes": [2, 4, 8, 16],
+    "revocation_trials_per_batch": 500,
+    "total_batch_tokens": [1000, 2000, 4000, 8000],
+    "p3cda_paper_single_del_surviving_tokens": [500, 1500, 3500, 7500],
+    "p3cda_code_all_del_surviving_tokens": [0, 0, 0, 0],
+    "sf_p3cda_surviving_tokens": [0, 0, 0, 0],
+    "p3cda_paper_merkle_adjacent_leaf_linked": [1000, 1000],
+    "p3cda_paper_merkle_false_positives": [0, 1000],
+    "p3cda_code_proof_seed_linked": [0, 1000],
+    "sf_p3cda_merkle_linked": [0, 1000],
+    "p3cda_consistent_t4_honest_accepts": [500, 500],
+    "p3cda_conditional_trace": [500, 500],
+    "sf_p3cda_honest_accepts": [500, 500],
+    "sf_p3cda_conditional_trace": [500, 500]
   },
-  "latency_ms": {
-    "sf_reg_n16_ms": 1.653,
-    "sf_cda_req_ms": 0.079,
-    "sf_cda_resp_ms": 0.6354,
-    "sf_cda_fin_ms": 0.3604,
-    "sf_cda_total_ms": 1.0748,
-    "p3cda_code_dea_rev_ms": [
-      1.2571,
-      2.5493,
-      5.0069,
-      9.9931
-    ],
-    "p3cda_code_honest_drone_8tok_upd_ms": [
-      8.7365,
-      17.6413,
-      35.0954,
-      69.3399
-    ],
-    "sf_p3cda_dea_rev_ms": [
-      0.0801,
-      0.0796,
-      0.0802,
-      0.0781
-    ],
-    "sf_p3cda_gcs_rev_ms": [
-      0.136,
-      0.1339,
-      0.136,
-      0.132
-    ],
-    "sf_p3cda_honest_drone_upd_ms": [
-      0.0,
-      0.0,
-      0.0,
-      0.0
-    ]
+  "latency_ed25519_model_ms": {
+    "sf_reg_n16_ms": 1.4270,
+    "sf_cda_req_ms": 0.0716,
+    "sf_cda_resp_ms": 0.5767,
+    "sf_cda_fin_ms": 0.3280,
+    "sf_cda_total_ms": 0.9763,
+    "seq_acc_model_dea_rev_ms": [1.1438, 2.2784, 4.5603, 9.1663],
+    "seq_acc_model_survivor_8tok_upd_ms": [7.9941, 15.9427, 31.9029, 63.9624],
+    "sf_p3cda_dea_rev_ms": [0.0707, 0.0702, 0.0712, 0.0705],
+    "sf_p3cda_gcs_rev_ms": [0.1192, 0.1180, 0.1194, 0.1186]
   },
-  "wire_bytes": {
-    "p3cda_cda_req_resp_bn254_bytes": 542,
-    "sf_p3cda_cda_req_resp_ed25519_bytes": 306,
-    "p3cda_code_rev_broadcast_m8_bytes": 1416,
-    "sf_p3cda_rev_broadcast_m8_bytes": 96
-  },
-  "environment": "Single-core native C11 benchmark (clang 22.1.4 -O3, prime-order Ed25519 subgroup G_L)"
+  "wire_payload_bytes": {
+    "p3cda_paper_analytical_cda_bytes": 432,
+    "p3cda_wire_c_cda_req_bytes": 267,
+    "p3cda_wire_c_cda_resp_bytes": 235,
+    "p3cda_wire_c_cda_total_bytes": 502,
+    "sf_p3cda_cda_req_bytes": 202,
+    "sf_p3cda_cda_resp_bytes": 136,
+    "sf_p3cda_cda_total_bytes": 338,
+    "p3cda_wire_c_rev_per_token_bytes": 210,
+    "p3cda_wire_c_rev_m_bytes": [420, 840, 1680, 3360],
+    "sf_p3cda_rev_m_bytes": [86, 90, 98, 114]
+  }
 }

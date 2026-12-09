@@ -1,7 +1,7 @@
 cff-version: 1.2.0
-message: "If you reference this Lean 4 formal verification artifact, please cite it as below (alongside the original cryptographic paper, whose authors hold all rights to the underlying scheme)."
-title: "Verified SF-P3CDA: Cryptanalysis of P3CDA (arXiv:2607.12288v1 & chengqi1223/P3CDA — CK Theorem 1, PFS, Insider Master-Key/Chameleon & Revocation Breaks), 4-DH eCK Repair & Lean 4 Formalization [Preliminary Work]"
-abstract: "Independent, non-commercial Lean 4.31.0 / Mathlib v4.31.0 reference formal verification artifact. All rights, intellectual property, and academic credit for the underlying cryptographic scheme belong exclusively to the original paper authors."
+message: "If you reference this preliminary analysis or its companion artifacts, please cite it as below alongside the original P3CDA paper by Hou et al., whose authors hold all rights to the underlying scheme."
+title: "A Preliminary Analysis of P3CDA: Specification Gaps, Chameleon-Hash Observations, and a Candidate Pairing-Free Repair [Preliminary Work]"
+abstract: "Independent, non-commercial preliminary analysis and candidate pairing-free variant (local Ed25519 C11 simulation and simplified Lean 4.31.0 algebraic checks). All rights, intellectual property, and academic credit for P3CDA belong exclusively to the original paper authors."
 authors:
   - family-names: "Xu"
     given-names: "Hao"
@@ -9,4 +9,4 @@ authors:
 license: "MIT"
 url: "https://github.com/Tongji708A/verified-sf-p3cda"
 repository-code: "https://github.com/Tongji708A/verified-sf-p3cda"
-date-released: "2026-12-07"
+date-released: "2026-12-09"

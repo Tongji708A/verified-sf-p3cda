@@ -1,10 +1,15 @@
 /*
- * sf_p3cda_eval.c — Reproducible Native C11 Cryptanalysis of P^3CDA
- * (arXiv:2607.12288v1, Hou, Li, Zhu, You & Wang + official repo chengqi1223/P3CDA)
- * and Single-Core Evaluation of Repaired SF-P3CDA (NAXOS-Hardened 4-DH eCK
- * Cross-Domain Key Exchange, Zero-Secret-Storage Key-Separated Chameleon Hash,
- * and Pairing-Free Schnorr Random-Slot Atomic Delta-Bitmap Revocation over
- * 256-Bit Prime-Order Ed25519 Subgroup G_L)
+ * sf_p3cda_eval.c — Local C11 Algebraic Simulation and Single-Core Benchmark
+ * for Analyzing P^3CDA (arXiv:2607.12288v1, Hou, Li, Zhu, You & Wang, and
+ * official repository chengqi1223/P3CDA) and Evaluating Candidate SF-P3CDA
+ * over the 256-Bit Prime-Order Ed25519 Subgroup G_L.
+ *
+ * Scope note: This self-contained C11 harness models the algebraic equations
+ * of P^3CDA and SF-P3CDA over the prime-order Ed25519 subgroup G_L (replacing
+ * BN254 bilinear pairings in the baseline simulation with an algebraic
+ * discrete-log membership predicate over G_L). It does not link or execute the
+ * original authors' MIRACL Core BN254 library, and it separates manuscript-only
+ * equations from behavior already refined in chengqi1223/P3CDA.
  *
  * Author: Hao Xu, College of Electronic and Information Engineering, Tongji University
  * Preliminary academic research artifact (December 2026), provided strictly "AS IS".
@@ -832,7 +837,7 @@ typedef struct {
     uint8_t K_b[32];
 } sf_delta_t;
 
-/* ZERO secrets stored in SF-P3CDA TA record: no r_DA, no w, no r_root! */
+/* No secret scalars stored in SF-P3CDA TA record (no r_DA, no w, no r_root). */
 typedef struct {
     uint8_t id[8];
     ed_pt_t Pi; uint8_t Pi_b[32];
@@ -939,7 +944,7 @@ static void sf_ch_challenge(const uint8_t hroot_b[32], const uint8_t lr[2][32],
 /* Key-separated adaptation: r = r_root - k - e * sk_TA (mod L)
  * Verification: r*G + K + e*PK_pub == h_root.
  * Because K has coefficient 1 while PK_pub has coefficient e = H(..., K),
- * K* = u*G - PK_pub CANNOT cancel e*PK_pub even if r_root is leaked! */
+ * K* = u*G - PK_pub does not cancel e*PK_pub even if r_root is exposed. */
 static void sf_ch_adapt(const sc_t *sk_TA, const uint8_t hroot_b[32], const sc_t *rroot,
                         const uint8_t lr[2][32], uint64_t tp, int N, sf_delta_t *d) {
     sc_t k, e, t;
@@ -1109,28 +1114,32 @@ static int sf_dea_revoke_identity(sf_dea_t *dea, const uint8_t target_id[8], sf_
         }
     }
     dea->version = out->version;
-    uint8_t msg[16 + 2 * MAX_PSEUDO];
+    uint8_t msg[18 + 2 * MAX_PSEUDO];
     for (int i = 0; i < 8; ++i) msg[7 - i] = (uint8_t)(out->eid >> (8 * i));
     for (int i = 0; i < 8; ++i) msg[15 - i] = (uint8_t)(out->version >> (8 * i));
+    msg[16] = (uint8_t)((uint16_t)out->count >> 8);
+    msg[17] = (uint8_t)((uint16_t)out->count & 0xFF);
     for (int i = 0; i < out->count; ++i) {
-        msg[16 + 2 * i] = (uint8_t)(out->slots[i] >> 8);
-        msg[16 + 2 * i + 1] = (uint8_t)(out->slots[i] & 0xFF);
+        msg[18 + 2 * i] = (uint8_t)(out->slots[i] >> 8);
+        msg[18 + 2 * i + 1] = (uint8_t)(out->slots[i] & 0xFF);
     }
-    sf_schnorr_sign(&dea->sk_DEA, msg, (size_t)(16 + 2 * out->count),
+    sf_schnorr_sign(&dea->sk_DEA, msg, (size_t)(18 + 2 * out->count),
                     &out->R_sig, out->R_sig_b, &out->s_sig);
     return out->count;
 }
 
 static int sf_gcs_apply_revocation(sf_gcs_t *g, const sf_rev_delta_t *u) {
     if (u->version != g->dea_ver + 1 || u->count < 0 || u->count > MAX_PSEUDO) return 0;
-    uint8_t msg[16 + 2 * MAX_PSEUDO];
+    uint8_t msg[18 + 2 * MAX_PSEUDO];
     for (int i = 0; i < 8; ++i) msg[7 - i] = (uint8_t)(u->eid >> (8 * i));
     for (int i = 0; i < 8; ++i) msg[15 - i] = (uint8_t)(u->version >> (8 * i));
+    msg[16] = (uint8_t)((uint16_t)u->count >> 8);
+    msg[17] = (uint8_t)((uint16_t)u->count & 0xFF);
     for (int i = 0; i < u->count; ++i) {
-        msg[16 + 2 * i] = (uint8_t)(u->slots[i] >> 8);
-        msg[16 + 2 * i + 1] = (uint8_t)(u->slots[i] & 0xFF);
+        msg[18 + 2 * i] = (uint8_t)(u->slots[i] >> 8);
+        msg[18 + 2 * i + 1] = (uint8_t)(u->slots[i] & 0xFF);
     }
-    if (!sf_schnorr_verify(&g->dea_PK, msg, (size_t)(16 + 2 * u->count),
+    if (!sf_schnorr_verify(&g->dea_PK, msg, (size_t)(18 + 2 * u->count),
                            &u->R_sig, u->R_sig_b, &u->s_sig)) return 0;
     for (int i = 0; i < u->count; ++i) bitmap_set(g->revoked_bitmap, u->slots[i]);
     g->dea_ver = u->version;
@@ -1293,27 +1302,82 @@ static int sf_cda_finish(const p3_ta_t *ta, sf_drone_t *d, int idx, const uint8_
     return 1;
 }
 
+/* Exact wire-payload byte serializers for SF-P3CDA messages */
+static size_t sf_serialize_cda_req(const sf_cda_req_t *q, uint8_t out[256]) {
+    size_t pos = 0;
+    memcpy(out + pos, q->RA_b, 32); pos += 32;
+    memcpy(out + pos, q->m.pid, 8); pos += 8;
+    memcpy(out + pos, q->m.ppk_b, 32); pos += 32;
+    for (int i = 0; i < 8; ++i) out[pos + 7 - i] = (uint8_t)(q->m.expires >> (8 * i));
+    pos += 8;
+    memcpy(out + pos, q->tk.V, 8); pos += 8;
+    out[pos++] = (uint8_t)(q->tk.slot >> 8);
+    out[pos++] = (uint8_t)(q->tk.slot & 0xFF);
+    memcpy(out + pos, q->tk.R_sig_b, 32); pos += 32;
+    memcpy(out + pos, q->tk.s_sig.w, 32); pos += 32;
+    for (int i = 0; i < 8; ++i) out[pos + 7 - i] = (uint8_t)(q->eid >> (8 * i));
+    pos += 8;
+    for (int i = 0; i < 8; ++i) out[pos + 7 - i] = (uint8_t)(q->T3 >> (8 * i));
+    pos += 8;
+    memcpy(out + pos, q->sigma2.w, 32); pos += 32;
+    return pos; /* 202 bytes */
+}
+
+static size_t sf_serialize_cda_resp(const sf_cda_resp_t *r, uint8_t out[256]) {
+    size_t pos = 0;
+    memcpy(out + pos, r->RB_b, 32); pos += 32;
+    memcpy(out + pos, r->PK_j_b, 32); pos += 32;
+    memcpy(out + pos, r->P_j_b, 32); pos += 32;
+    for (int i = 0; i < 8; ++i) out[pos + 7 - i] = (uint8_t)(r->T4 >> (8 * i));
+    pos += 8;
+    memcpy(out + pos, r->h4, 32); pos += 32;
+    return pos; /* 136 bytes */
+}
+
+static size_t sf_serialize_rev_delta(const sf_rev_delta_t *u, uint8_t out[256]) {
+    size_t pos = 0;
+    for (int i = 0; i < 8; ++i) out[pos + 7 - i] = (uint8_t)(u->eid >> (8 * i));
+    pos += 8;
+    for (int i = 0; i < 8; ++i) out[pos + 7 - i] = (uint8_t)(u->version >> (8 * i));
+    pos += 8;
+    out[pos++] = (uint8_t)((uint16_t)u->count >> 8);
+    out[pos++] = (uint8_t)((uint16_t)u->count & 0xFF);
+    for (int i = 0; i < u->count; ++i) {
+        out[pos++] = (uint8_t)(u->slots[i] >> 8);
+        out[pos++] = (uint8_t)(u->slots[i] & 0xFF);
+    }
+    memcpy(out + pos, u->R_sig_b, 32); pos += 32;
+    memcpy(out + pos, u->s_sig.w, 32); pos += 32;
+    return pos; /* 82 + 2 * count bytes */
+}
+
 /* ===================== MAIN EXPERIMENTAL SUITE ===================== */
-int main(void) {
+int main(int argc, char **argv) {
+    const char *json_out_path = (argc > 1) ? argv[1] : "benchmark_results.json";
     ed25519_init();
-    printf("=== SF-P3CDA Cryptanalysis & Repair Benchmark Suite (x86_64-workstation) ===\n");
+    printf("=== Local C11 Ed25519 Subgroup Simulation & Benchmark Suite ===\n");
 
     p3_ta_t ta; p3_setup(&ta);
     p3_dea_t dea; p3_dea_init(&dea, 1ULL);
     p3_gcs_t gcs; p3_gcs_register(&ta, &gcs, 0x474353303031ULL, 2ULL);
 
-    /* ---------------- ATK-1: Falsification of Theorem 1 (CK Session-Key Security) ---------------- */
+    /* ---------------- 1. Definitional Check on ATK-1a/b (Printed Freshness Line 413 vs. Standard CK/eCK) ----------------
+     * Under the literal 3-bullet predicate on line 413 (where 1 Corrupt query is permitted without excluding
+     * partnerless sessions whose intended peer was corrupted prior to acceptance), active impersonation with the
+     * corrupted key succeeds on BOTH P^3CDA and SF-P3CDA, confirming the issue is a proof-definition omission
+     * rather than a protocol break. Conversely, basic KCI (corrupting D_i only and trying a zero-substitute h_4
+     * to impersonate GCS_j to D_i without sk_j) fails on BOTH P^3CDA and SF-P3CDA. */
     const int N_TRIALS = 1000;
-    int p3_atk1a_wins = 0, p3_atk1b_wins = 0, p3_atk1c_wins = 0;
-    int sf_atk1a_eCK_fresh_wins = 0, sf_atk1b_kci_wins = 0, sf_atk1c_eph_wins = 0;
+    int p3_literal_corrupt_drone_wins = 0, p3_literal_corrupt_gcs_wins = 0;
+    int sf_literal_corrupt_drone_wins = 0;
+    int p3_kci_sanity_wins = 0, sf_kci_sanity_wins = 0;
 
     for (int t = 0; t < N_TRIALS; ++t) {
         p3_drone_t d; p3_ta_record_t rec;
         p3_drone_register(&ta, &d, &rec, 10000ULL + (uint64_t)t, 8, 100ULL, 5000ULL);
         p3_issue_batch_tokens(&ta, &dea, &d, 4);
 
-        /* ATK-1a: 1 Corrupt(D_i) query (<= 1 allowed by Theorem 1 Freshness Cond 3, line 413!)
-         * Active attacker picks rA*, sends cda_req to uncorrupted GCS_j, computes exact SK_ji. */
+        /* Literal line-413 1-Corrupt(D_i) impersonation against P^3CDA */
         p3_cda_req_t q_adv; p3_cda_resp_t r_gcs;
         sc_t rA_star, rB_hon; uint8_t sk_gcs[32], sk_adv[32];
         p3_cda_request(&d, 0, dea.eid, gcs.gid, 200ULL, &rA_star, &q_adv);
@@ -1323,11 +1387,10 @@ int main(void) {
             ed_scalarmult_sc(&K2, &rA_star, &r_gcs.PK_j);
             ed_encode(&K1, k1_b); ed_encode(&K2, k2_b);
             p3_derive_sk(k1_b, k2_b, q_adv.RA_b, r_gcs.RB_b, q_adv.T3, r_gcs.T4, sk_adv);
-            if (memcmp(sk_adv, sk_gcs, 32) == 0) p3_atk1a_wins++;
+            if (memcmp(sk_adv, sk_gcs, 32) == 0) p3_literal_corrupt_drone_wins++;
         }
 
-        /* ATK-1b: 1 Corrupt(GCS_j) query (<= 1 allowed by Freshness Cond 3!)
-         * Honest D_i sends cda_req; attacker picks rB*, computes SK_ij, forges h4. */
+        /* Literal line-413 1-Corrupt(GCS_j) impersonation against P^3CDA */
         p3_cda_req_t q_hon; p3_cda_resp_t r_adv;
         sc_t rA_hon, rB_star; uint8_t sk_drone[32], sk_adv2[32];
         p3_cda_request(&d, 1, dea.eid, gcs.gid, 210ULL, &rA_hon, &q_hon);
@@ -1346,27 +1409,28 @@ int main(void) {
             p3_derive_sk(k1_b, k2_b, q_hon.RA_b, r_adv.RB_b, q_hon.T3, r_adv.T4, sk_adv2);
         }
         if (p3_cda_finish(&ta, &d.psk[1], &rA_hon, gcs.gid, &q_hon, &r_adv, r_adv.T4, sk_drone)) {
-            if (memcmp(sk_drone, sk_adv2, 32) == 0) p3_atk1b_wins++;
+            if (memcmp(sk_drone, sk_adv2, 32) == 0) p3_literal_corrupt_gcs_wins++;
         }
 
-        /* ATK-1c: CK SessionStateReveal(rA, rB) with ZERO long-term keys compromised! */
-        p3_cda_req_t q_c; p3_cda_resp_t r_c;
-        sc_t rA_c, rB_c; uint8_t sk_real[32], sk_eph[32];
-        p3_cda_request(&d, 2, dea.eid, gcs.gid, 220ULL, &rA_c, &q_c);
-        p3_cda_respond(&dea, &gcs, &q_c, 221ULL, &rB_c, &r_c, sk_real);
+        /* Basic KCI sanity check on P^3CDA: holding psk[2] without sk_j does not yield K2 = sk_j * RA */
         {
-            /* Attacker uses ONLY leaked (rA_c, rB_c) and public wire points (PPK_k, PK_j)! */
-            ed_pt_t K1, K2; uint8_t k1_b[32], k2_b[32];
-            ed_scalarmult_sc(&K1, &rB_c, &q_c.m.PPK);
-            ed_scalarmult_sc(&K2, &rA_c, &r_c.PK_j);
-            ed_encode(&K1, k1_b); ed_encode(&K2, k2_b);
-            p3_derive_sk(k1_b, k2_b, q_c.RA_b, r_c.RB_b, q_c.T3, r_c.T4, sk_eph);
-            if (memcmp(sk_eph, sk_real, 32) == 0) p3_atk1c_wins++;
+            p3_cda_req_t q_kci; p3_cda_resp_t r_kci; sc_t rA_k, rB_k; uint8_t sk_d_kci[32];
+            p3_cda_request(&d, 2, dea.eid, gcs.gid, 215ULL, &rA_k, &q_kci);
+            sc_rand_nonzero(&rB_k);
+            ed_scalarmult_sc(&r_kci.RB, &rB_k, &ED_B);
+            ed_encode(&r_kci.RB, r_kci.RB_b);
+            r_kci.PK_j = gcs.PK_j; memcpy(r_kci.PK_j_b, gcs.PK_j_b, 32);
+            r_kci.P_j = gcs.P_j; memcpy(r_kci.P_j_b, gcs.P_j_b, 32);
+            r_kci.T4 = 216ULL;
+            ed_pt_t K1; uint8_t k1_b[32], z32[32] = {0};
+            ed_scalarmult_sc(&K1, &rB_k, &q_kci.m.PPK);
+            ed_encode(&K1, k1_b);
+            p3_hash_h4(&r_kci, r_kci.T4, k1_b, z32, r_kci.h4);
+            if (p3_cda_finish(&ta, &d.psk[2], &rA_k, gcs.gid, &q_kci, &r_kci, r_kci.T4, sk_d_kci))
+                p3_kci_sanity_wins++;
         }
 
-        /* SF-P3CDA Defense against ATK-1:
-         * (1) Partner-aware eCK freshness excludes peer-corrupted partnerless sessions, while
-         *     allowing KCI (Corrupt(D_i) -> impersonate GCS_j to D_i) and EphemeralReveal(esk_A, esk_B)! */
+        /* Identical literal line-413 1-Corrupt(D_i) impersonation against SF-P3CDA (excluded in standard CK/eCK) */
         sf_dea_t sdea; sf_dea_init(&sdea, 1ULL);
         sf_gcs_t sgcs; sf_gcs_init_from_p3(&sgcs, &gcs, &sdea);
         sf_drone_t sd; sf_ta_record_t srec;
@@ -1374,29 +1438,16 @@ int main(void) {
         sf_issue_batch_tokens(&ta, &sdea, &sd, 4);
 
         sf_cda_req_t sq; sf_cda_resp_t sr;
-        uint8_t esk_A[32], esk_B[32], ssk_g[32], ssk_d[32];
+        uint8_t esk_A[32], esk_B[32], ssk_g[32], ssk_adv[32];
         sf_cda_request(&sd, 0, sdea.eid, sgcs.gid, 220ULL, esk_A, &sq);
-        sf_cda_respond(&sgcs, &sq, 221ULL, esk_B, &sr, ssk_g);
-        sf_cda_finish(&ta, &sd, 0, esk_A, sgcs.gid, &sq, &sr, ssk_d);
-
-        /* SF-P3CDA under EphemeralReveal(esk_A, esk_B) with zero long-term keys:
-         * Attacker knows esk_A, esk_B, public transcript, tries best algebraic derivation without psk_0/sk_j */
-        {
-            sc_t zero_sc; sc_zero(&zero_sc);
-            sc_t rA_guess, rB_guess;
-            sf_naxos_scalar("sf-naxos-A", esk_A, &zero_sc, &rA_guess);
-            sf_naxos_scalar("sf-naxos-B", esk_B, &zero_sc, &rB_guess);
-            ed_pt_t K0, K1, K2, K3; uint8_t k0[32], k1[32], k2[32], k3[32], sk_try[32];
-            ed_scalarmult_sc(&K0, &rA_guess, &sr.RB);
-            ed_scalarmult_sc(&K1, &rB_guess, &sq.m.PPK);
-            ed_scalarmult_sc(&K2, &rA_guess, &sr.PK_j);
-            ed_set_id(&K3);
-            ed_encode(&K0, k0); ed_encode(&K1, k1); ed_encode(&K2, k2); ed_encode(&K3, k3);
-            sf_hash_4dh("sf-sk", k0, k1, k2, k3, sq.m.pid, sgcs.gid, sq.eid,
-                        sq.RA_b, sr.RB_b, sr.PK_j_b, sr.P_j_b, sq.T3, sr.T4, sk_try);
-            if (memcmp(sk_try, ssk_g, 32) == 0) sf_atk1c_eph_wins++;
+        if (sf_cda_respond(&sgcs, &sq, 221ULL, esk_B, &sr, ssk_g)) {
+            if (sf_cda_finish(&ta, &sd, 0, esk_A, sgcs.gid, &sq, &sr, ssk_adv) &&
+                memcmp(ssk_adv, ssk_g, 32) == 0) {
+                sf_literal_corrupt_drone_wins++;
+            }
         }
-        /* SF-P3CDA KCI attempt: attacker holds sd.psk[1], tries to impersonate GCS_j to sd without sk_j */
+
+        /* Basic KCI sanity check on SF-P3CDA: holding sd.psk[1] without sk_j */
         {
             sf_cda_req_t sq2; sf_cda_resp_t sr_fake; uint8_t esk_A2[32], ssk_d2[32];
             sf_cda_request(&sd, 1, sdea.eid, sgcs.gid, 230ULL, esk_A2, &sq2);
@@ -1406,51 +1457,52 @@ int main(void) {
             sr_fake.PK_j = sgcs.PK_j; memcpy(sr_fake.PK_j_b, sgcs.PK_j_b, 32);
             sr_fake.P_j = sgcs.P_j; memcpy(sr_fake.P_j_b, sgcs.P_j_b, 32);
             sr_fake.T4 = 231ULL;
-            /* Attacker knows psk[1] and rB_f -> knows K1 = rB_f*PPK, but CANNOT compute K0, K2, K3! */
             uint8_t z32[32] = {0}, k1[32]; ed_pt_t K1;
             ed_scalarmult_sc(&K1, &rB_f, &sq2.m.PPK); ed_encode(&K1, k1);
             sf_hash_4dh("sf-h4", z32, k1, z32, z32, sq2.m.pid, sgcs.gid, sq2.eid,
                         sq2.RA_b, sr_fake.RB_b, sr_fake.PK_j_b, sr_fake.P_j_b, sq2.T3, sr_fake.T4, sr_fake.h4);
             if (sf_cda_finish(&ta, &sd, 1, esk_A2, sgcs.gid, &sq2, &sr_fake, ssk_d2))
-                sf_atk1b_kci_wins++;
+                sf_kci_sanity_wins++;
         }
     }
 
-    /* ---------------- ATK-2: Total Forward Secrecy Collapse (Refuting Section VI-C5 Line 577) ---------------- */
-    int p3_atk2_pfs_breaks = 0, sf_atk2_pfs_breaks = 0;
+    /* ---------------- 2. ATK-2: Two-Key vs. One-Sided Post-Compromise Forward Secrecy ---------------- */
+    int p3_atk2_two_key_pfs_recovery = 0, sf_atk2_two_key_schedule_match = 0;
+    int p3_drone_only_schedule_match = 0, sf_drone_only_schedule_match = 0;
     for (int t = 0; t < N_TRIALS; ++t) {
         p3_drone_t d; p3_ta_record_t rec;
         p3_drone_register(&ta, &d, &rec, 30000ULL + (uint64_t)t, 8, 100ULL, 5000ULL);
         p3_issue_batch_tokens(&ta, &dea, &d, 2);
         p3_cda_req_t q; p3_cda_resp_t r;
-        sc_t rA, rB; uint8_t sk_hon[32], sk_pfs_atk[32];
+        sc_t rA, rB; uint8_t sk_hon[32], sk_pfs_atk[32], sk_drone_only_try[32];
         p3_cda_request(&d, 0, dea.eid, gcs.gid, 300ULL, &rA, &q);
         p3_cda_respond(&dea, &gcs, &q, 301ULL, &rB, &r, sk_hon);
-        /* Erase ephemeral scalars rA, rB completely as assumed on line 577! */
-        sc_zero(&rA); sc_zero(&rB);
+        sc_zero(&rA); sc_zero(&rB); /* Ephemeral scalars erased after session */
 
-        /* Post-session compromise of long-term keys (d.psk[0], gcs.sk_j) + passive transcript (q, r):
-         * K1 = psk_0 * RB, K2 = sk_j * RA -> ZERO ephemeral secrets needed! */
-        ed_pt_t K1, K2; uint8_t k1_b[32], k2_b[32];
+        /* Joint (psk_0, sk_j) compromise (Section VI-C5, line 577): K1 = psk_0 * RB, K2 = sk_j * RA */
+        ed_pt_t K1, K2; uint8_t k1_b[32], k2_b[32], z32[32] = {0};
         ed_scalarmult_sc(&K1, &d.psk[0], &r.RB);
         ed_scalarmult_sc(&K2, &gcs.sk_j, &q.RA);
         ed_encode(&K1, k1_b); ed_encode(&K2, k2_b);
         p3_derive_sk(k1_b, k2_b, q.RA_b, r.RB_b, q.T3, r.T4, sk_pfs_atk);
-        if (memcmp(sk_pfs_atk, sk_hon, 32) == 0) p3_atk2_pfs_breaks++;
+        if (memcmp(sk_pfs_atk, sk_hon, 32) == 0) p3_atk2_two_key_pfs_recovery++;
 
-        /* SF-P3CDA under identical post-session compromise of BOTH (psk_0, sk_j) after esk_A, esk_B erasure */
+        /* Drone-only compromise (Section III-C, line 201): psk_0 leaked, sk_j uncompromised -> K2 requires CDH */
+        p3_derive_sk(k1_b, z32, q.RA_b, r.RB_b, q.T3, r.T4, sk_drone_only_try);
+        if (memcmp(sk_drone_only_try, sk_hon, 32) == 0) p3_drone_only_schedule_match++;
+
+        /* SF-P3CDA under joint (psk_0, sk_j) compromise after (esk_A, esk_B) erasure: K0 = rA*rB*G requires CDH */
         sf_dea_t sdea; sf_dea_init(&sdea, 1ULL);
         sf_gcs_t sgcs; sf_gcs_init_from_p3(&sgcs, &gcs, &sdea);
         sf_drone_t sd; sf_ta_record_t srec;
         sf_drone_register(&ta, &sd, &srec, 40000ULL + (uint64_t)t, 8, 100ULL, 5000ULL);
         sf_issue_batch_tokens(&ta, &sdea, &sd, 2);
         sf_cda_req_t sq; sf_cda_resp_t sr;
-        uint8_t esk_A[32], esk_B[32], ssk_hon[32], ssk_atk[32];
+        uint8_t esk_A[32], esk_B[32], ssk_hon[32], ssk_atk[32], ssk_donly[32];
         sf_cda_request(&sd, 0, sdea.eid, sgcs.gid, 300ULL, esk_A, &sq);
         sf_cda_respond(&sgcs, &sq, 301ULL, esk_B, &sr, ssk_hon);
-        memset(esk_A, 0, 32); memset(esk_B, 0, 32); /* Ephemeral states erased */
+        memset(esk_A, 0, 32); memset(esk_B, 0, 32);
 
-        /* Attacker holds (sd.psk[0], sgcs.sk_j) -> computes K1, K2, K3, but CANNOT compute K0 = rA*rB*G (CDH)! */
         ed_pt_t sK1, sK2, sK3; uint8_t sk0[32] = {0}, sk1[32], sk2[32], sk3[32];
         ed_scalarmult_sc(&sK1, &sd.psk[0], &sr.RB);
         ed_scalarmult_sc(&sK2, &sgcs.sk_j, &sq.RA);
@@ -1458,28 +1510,30 @@ int main(void) {
         ed_encode(&sK1, sk1); ed_encode(&sK2, sk2); ed_encode(&sK3, sk3);
         sf_hash_4dh("sf-sk", sk0, sk1, sk2, sk3, sq.m.pid, sgcs.gid, sq.eid,
                     sq.RA_b, sr.RB_b, sr.PK_j_b, sr.P_j_b, sq.T3, sr.T4, ssk_atk);
-        if (memcmp(ssk_atk, ssk_hon, 32) == 0) sf_atk2_pfs_breaks++;
+        if (memcmp(ssk_atk, ssk_hon, 32) == 0) sf_atk2_two_key_schedule_match++;
+
+        sf_hash_4dh("sf-sk", sk0, sk1, sk0, sk3, sq.m.pid, sgcs.gid, sq.eid,
+                    sq.RA_b, sr.RB_b, sr.PK_j_b, sr.P_j_b, sq.T3, sr.T4, ssk_donly);
+        if (memcmp(ssk_donly, ssk_hon, 32) == 0) sf_drone_only_schedule_match++;
     }
 
-    /* ---------------- ATK-3: Privileged-Insider Master-Key & Chameleon Trapdoor Breaks ---------------- */
+    /* ---------------- 3. ATK-3a (Paper Text Only) & ATK-3b (Paper + Official Code) ---------------- */
     int p3_atk3a_msk_extracted = 0, p3_atk3a_gcs_forged = 0, p3_atk3a_id_unmasked = 0;
     int p3_atk3b_ch_forged = 0;
-    int sf_atk3a_msk_extracted = 0, sf_atk3b_ch_forged_even_with_rroot = 0;
+    int sf_atk3b_key_cancel_forged = 0;
 
     for (int t = 0; t < N_TRIALS; ++t) {
         p3_drone_t d; p3_ta_record_t rec;
         p3_drone_register(&ta, &d, &rec, 50000ULL + (uint64_t)t, 8, 100ULL, 5000ULL);
         p3_issue_batch_tokens(&ta, &dea, &d, 2);
 
-        /* ATK-3a (Paper lines 301 & 587): Insider sees {r_DA, P_i, w} in TA registration list!
-         * sk_TA_rec = w - H(ID_i, P_i, h_root) * r_DA mod L */
+        /* ATK-3a (Paper lines 301 & 587 only; chengqi1223/P3CDA wipes r_DA and w at p3cda.c lines 167-168) */
         sc_t h_i, prod, sk_TA_extracted;
         p3_id_hash("id-drone", rec.id, rec.Pi_b, rec.hroot_b, &h_i);
         sc_mul(&prod, &h_i, &rec.paper_rDA);
         sc_sub(&sk_TA_extracted, &rec.paper_w, &prod);
         if (sc_eq(&sk_TA_extracted, &ta.sk_TA)) {
             p3_atk3a_msk_extracted++;
-            /* (i) Forge arbitrary rogue GCS private key for target GID without TA! */
             sc_t u_rogue, h_rogue, sk_gcs_forged;
             ed_pt_t P_rogue, PK_rogue, PK_chk; uint8_t P_rogue_b[32];
             sc_rand_nonzero(&u_rogue);
@@ -1493,7 +1547,6 @@ int main(void) {
             ed_add(&PK_chk, &PK_chk, &ta.PK_pub);
             if (ed_eq(&PK_rogue, &PK_chk)) p3_atk3a_gcs_forged++;
 
-            /* (ii) Globally unmask every drone's real identity ID_i from cross-domain V_0! */
             ed_pt_t dh_unmask; uint8_t mask8[8], id_rec[8];
             ed_scalarmult_sc(&dh_unmask, &sk_TA_extracted, &dea.PK_DEA);
             p3_trace_mask(&dh_unmask, &d.m[0], mask8);
@@ -1501,18 +1554,17 @@ int main(void) {
             if (memcmp(id_rec, d.id, 8) == 0) p3_atk3a_id_unmasked++;
         }
 
-        /* ATK-3b (Official C repo p3cda.c line 149 + chameleon.c line 30):
-         * Even with (r_DA, w) wiped and sk_TA UNKNOWN, ta_record stores code_rroot!
-         * Set K* = u * G - PK_pub => K* + PK_pub = u * G, then r* = rroot - h* * u mod L! */
+        /* ATK-3b (Both paper and chengqi1223/P3CDA p3cda.c line 149 + chameleon.c line 30):
+         * Stored r_root allows K* = u*G - PK_pub, r* = r_root - h* * u mod L without sk_TA. */
         uint8_t rogue_lr[2][32];
         rng_bytes(rogue_lr[0], 32); rng_bytes(rogue_lr[1], 32);
-        uint64_t rogue_tp = 999999999ULL; /* Arbitrary year-2099 lifetime extension */
+        uint64_t rogue_tp = 999999999ULL;
         sc_t u_ch, h_star, hu;
         p3_delta_t forged_d;
         sc_rand_nonzero(&u_ch);
         ed_pt_t uG;
         ed_scalarmult_sc(&uG, &u_ch, &ED_B);
-        ed_sub(&forged_d.K, &uG, &ta.PK_pub); /* K* = u*G - PK_pub cancels PK_pub! */
+        ed_sub(&forged_d.K, &uG, &ta.PK_pub);
         ed_encode(&forged_d.K, forged_d.K_b);
         p3_ch_challenge(rogue_lr, rogue_tp, forged_d.K_b, &h_star);
         sc_mul(&hu, &h_star, &u_ch);
@@ -1521,10 +1573,7 @@ int main(void) {
         p3_ch_recover(&ta.PK_pub, rogue_lr, rogue_tp, &forged_d, &recovered_root);
         if (ed_eq(&recovered_root, &rec.hroot)) p3_atk3b_ch_forged++;
 
-        /* SF-P3CDA Defense against ATK-3a & ATK-3b:
-         * (3a) sf_ta_record_t contains ZERO secret scalars (no r_DA, no w, no r_root).
-         * (3b) Even if we hand the white-box attacker r_root directly without sk_TA,
-         *      K* = u*G - PK_pub fails because sf_ch_recover checks r*G + K + e*PK_pub! */
+        /* SF-P3CDA regression check against linear key-cancellation even if r_root is revealed */
         sf_drone_t sd; sf_ta_record_t srec;
         sf_drone_register(&ta, &sd, &srec, 60000ULL + (uint64_t)t, 8, 100ULL, 5000ULL);
         sc_t sf_rroot_leaked;
@@ -1532,31 +1581,33 @@ int main(void) {
         sf_delta_t sf_forged;
         ed_sub(&sf_forged.K, &uG, &ta.PK_pub);
         ed_encode(&sf_forged.K, sf_forged.K_b);
-        sc_t e_sf;
-        sf_ch_challenge(srec.hroot_b, rogue_lr, rogue_tp, 8, sf_forged.K_b, &e_sf);
-        /* Best linear cancellation attempt without sk_TA */
         sc_sub(&sf_forged.r, &sf_rroot_leaked, &u_ch);
         ed_pt_t sf_rec_root;
         sf_ch_recover(&ta.PK_pub, srec.hroot_b, rogue_lr, rogue_tp, 8, &sf_forged, &sf_rec_root);
-        if (ed_eq(&sf_rec_root, &srec.hroot)) sf_atk3b_ch_forged_even_with_rroot++;
+        if (ed_eq(&sf_rec_root, &srec.hroot)) sf_atk3b_key_cancel_forged++;
     }
 
-    /* ---------------- ATK-4: Revocation Evasion, Merkle Pad-Reuse Linkability, & T_6 Bug ---------------- */
+    /* ---------------- 4. ATK-4a: Batch Revocation (Paper 1-Token vs. Official C-Repo All-Token vs. SF-P3CDA) ---------------- */
     const int BATCHES[4] = {2, 4, 8, 16};
-    int p3_rev_surviving_tokens[4] = {0}, p3_rev_total_sibling_tokens[4] = {0};
+    const int REV_TRIALS = 500;
+    int p3_paper_surviving_tokens[4] = {0};
+    int p3_code_surviving_tokens[4] = {0};
     int sf_rev_surviving_tokens[4] = {0};
+    int total_batch_tokens[4] = {0};
 
     for (int bi = 0; bi < 4; ++bi) {
         int m_batch = BATCHES[bi];
-        for (int t = 0; t < 500; ++t) {
+        total_batch_tokens[bi] = REV_TRIALS * m_batch;
+        for (int t = 0; t < REV_TRIALS; ++t) {
+            /* (a) Paper Section V-F (single reported element z_0 deleted) */
             p3_dea_t ldea; p3_dea_init(&ldea, 1ULL);
             p3_drone_t mal_d; p3_ta_record_t rec;
             p3_drone_register(&ta, &mal_d, &rec, 70000ULL + (uint64_t)(bi * 1000 + t), 16, 100ULL, 5000ULL);
             p3_issue_batch_tokens(&ta, &ldea, &mal_d, m_batch);
 
-            /* Paper Section V-F lines 352-357: Malicious drone misbehaves with token 0;
-             * TA traces token 0, sends z_0 = H(pid_0, PPK_0, t_0, V_0) to DEA_i;
-             * DEA_i computes Acc_i' = (y_i + z_0)^{-1} Acc_i and broadcasts (Acc_i', z_0). */
+            p3_dea_t cdea = ldea;
+            p3_drone_t cmal = mal_d;
+
             sc_t z0;
             p3_acc_elem(&mal_d.m[0], mal_d.tk[0].V, &z0);
             ed_pt_t Acc_prime;
@@ -1564,9 +1615,7 @@ int main(void) {
             ldea.Acc = Acc_prime;
             ed_encode(&ldea.Acc, ldea.Acc_b);
 
-            /* Malicious drone self-updates all remaining m_batch - 1 tokens via public Step 4! */
             for (int r = 1; r < m_batch; ++r) {
-                p3_rev_total_sibling_tokens[bi]++;
                 sc_t xr;
                 p3_acc_elem(&mal_d.m[r], mal_d.tk[r].V, &xr);
                 ed_pt_t w_updated;
@@ -1577,11 +1626,37 @@ int main(void) {
                     sc_t rA, rB; uint8_t sk_g[32];
                     p3_cda_request(&mal_d, r, ldea.eid, gcs.gid, 350ULL, &rA, &q);
                     if (p3_cda_respond(&ldea, &gcs, &q, 351ULL, &rB, &resp, sk_g))
-                        p3_rev_surviving_tokens[bi]++;
+                        p3_paper_surviving_tokens[bi]++;
                 }
             }
 
-            /* SF-P3CDA atomic delta-bitmap revocation of ID_i across all m_batch tokens */
+            /* (b) Official chengqi1223/P3CDA dea_revoke_next (all m_batch tokens of ID_i deleted sequentially) */
+            for (int del = 0; del < m_batch; ++del) {
+                sc_t z_del;
+                p3_acc_elem(&cmal.m[del], cmal.tk[del].V, &z_del);
+                ed_pt_t Acc_next;
+                p3_acc_remove(&cdea.Acc, &cdea.y_acc, &z_del, &Acc_next);
+                cdea.Acc = Acc_next;
+                ed_encode(&cdea.Acc, cdea.Acc_b);
+                for (int r = 0; r < m_batch; ++r) {
+                    sc_t xr;
+                    p3_acc_elem(&cmal.m[r], cmal.tk[r].V, &xr);
+                    ed_pt_t w_try;
+                    if (p3_acc_update_witness(&cmal.tk[r].w, &cdea.Acc, &xr, &z_del, &w_try)) {
+                        cmal.tk[r].w = w_try;
+                        ed_encode(&cmal.tk[r].w, cmal.tk[r].w_b);
+                    }
+                }
+            }
+            for (int r = 0; r < m_batch; ++r) {
+                p3_cda_req_t q; p3_cda_resp_t resp;
+                sc_t rA, rB; uint8_t sk_g[32];
+                p3_cda_request(&cmal, r, cdea.eid, gcs.gid, 350ULL, &rA, &q);
+                if (p3_cda_respond(&cdea, &gcs, &q, 351ULL, &rB, &resp, sk_g))
+                    p3_code_surviving_tokens[bi]++;
+            }
+
+            /* (c) Candidate SF-P3CDA atomic 1-frame delta-bitmap revocation */
             sf_dea_t sdea; sf_dea_init(&sdea, 1ULL);
             sf_gcs_t sgcs; sf_gcs_init_from_p3(&sgcs, &gcs, &sdea);
             sf_drone_t smal; sf_ta_record_t srec;
@@ -1602,21 +1677,24 @@ int main(void) {
         }
     }
 
-    /* ATK-4b (Paper line 310): Single-pad H_1(S_2, r_s) reuse across Merkle siblings leaks L_1* ^ L_2* = L_1 ^ L_2 */
-    int p3_merkle_xor_linked = 0, p3_merkle_false_pos = 0, sf_merkle_xor_linked = 0;
+    /* ---------------- 5. ATK-4b: Merkle Sibling Masking Across Distinct Adjacent Leaves (N = 16 >= 8) ---------------- */
+    int p3_paper_merkle_linked = 0, p3_merkle_false_pos = 0;
+    int p3_code_merkle_linked = 0, sf_merkle_linked = 0;
     for (int t = 0; t < N_TRIALS; ++t) {
         p3_drone_t d1, d2; p3_ta_record_t r1, r2;
         p3_drone_register(&ta, &d1, &r1, 90000ULL + (uint64_t)t, 16, 100ULL, 5000ULL);
         p3_drone_register(&ta, &d2, &r2, 95000ULL + (uint64_t)t, 16, 100ULL, 5000ULL);
 
+        /* Distinct adjacent pseudonyms (leaf 0 and leaf 1) of d1 vs. leaf 0 of independent drone d2 */
         uint8_t sib_a[4][32], sib_b[4][32], sib_other[4][32];
         merkle_prove_single(&d1.tree, 0, sib_a);
-        merkle_prove_single(&d1.tree, 0, sib_b);
+        merkle_prove_single(&d1.tree, 1, sib_b);
         merkle_prove_single(&d2.tree, 0, sib_other);
 
-        /* Two independent intra-domain login sessions with fresh random pads pad_1, pad_2 */
         uint8_t pad1[32], pad2[32], pad3[32];
         rng_bytes(pad1, 32); rng_bytes(pad2, 32); rng_bytes(pad3, 32);
+
+        /* (a) Paper line 310 single-pad reuse across all siblings */
         uint8_t masked_a[4][32], masked_b[4][32], masked_other[4][32];
         for (int s = 0; s < 4; ++s) {
             for (int b = 0; b < 32; ++b) {
@@ -1625,17 +1703,36 @@ int main(void) {
                 masked_other[s][b] = sib_other[s][b] ^ pad3[b];
             }
         }
-        /* Attacker computes invariant fingerprint F = L_1* XOR L_2* from public wire proof pi* */
         uint8_t fp_a[32], fp_b[32], fp_other[32];
         for (int b = 0; b < 32; ++b) {
             fp_a[b] = masked_a[1][b] ^ masked_a[2][b];
             fp_b[b] = masked_b[1][b] ^ masked_b[2][b];
             fp_other[b] = masked_other[1][b] ^ masked_other[2][b];
         }
-        if (memcmp(fp_a, fp_b, 32) == 0) p3_merkle_xor_linked++;
+        if (memcmp(fp_a, fp_b, 32) == 0) p3_paper_merkle_linked++;
         if (memcmp(fp_a, fp_other, 32) == 0) p3_merkle_false_pos++;
 
-        /* SF-P3CDA index-separated masking H("sf-merkle", session_seed, level_s) */
+        /* (b) Official chengqi1223/P3CDA proof_seed (p3cda.c lines 235-238, 319-322: index i+1 hashed) */
+        uint8_t code_a[4][32], code_b[4][32];
+        for (int s = 0; s < 4; ++s) {
+            uint8_t cm1[32], cm2[32];
+            sha256_ctx_t st;
+            sha256_init(&st); sha256_update(&st, (const uint8_t *)"proof-mask", 10);
+            sha256_update(&st, pad1, 32); sha256_u64(&st, (uint64_t)(s + 1)); sha256_final(&st, cm1);
+            sha256_init(&st); sha256_update(&st, (const uint8_t *)"proof-mask", 10);
+            sha256_update(&st, pad2, 32); sha256_u64(&st, (uint64_t)(s + 1)); sha256_final(&st, cm2);
+            for (int b = 0; b < 32; ++b) {
+                code_a[s][b] = sib_a[s][b] ^ cm1[b];
+                code_b[s][b] = sib_b[s][b] ^ cm2[b];
+            }
+        }
+        for (int b = 0; b < 32; ++b) {
+            fp_a[b] = code_a[1][b] ^ code_a[2][b];
+            fp_b[b] = code_b[1][b] ^ code_b[2][b];
+        }
+        if (memcmp(fp_a, fp_b, 32) == 0) p3_code_merkle_linked++;
+
+        /* (c) SF-P3CDA level-separated masking */
         uint8_t sf_a[4][32], sf_b[4][32];
         for (int s = 0; s < 4; ++s) {
             uint8_t m1[32], m2[32];
@@ -1653,23 +1750,32 @@ int main(void) {
             fp_a[b] = sf_a[1][b] ^ sf_a[2][b];
             fp_b[b] = sf_b[1][b] ^ sf_b[2][b];
         }
-        if (memcmp(fp_a, fp_b, 32) == 0) sf_merkle_xor_linked++;
+        if (memcmp(fp_a, fp_b, 32) == 0) sf_merkle_linked++;
     }
 
-    /* ATK-4c (Paper lines 343-345): Undefined T_6 vs T_4 verification failure */
-    int p3_t6_rejects = 0, sf_honest_accepts = 0, sf_trace_ok = 0;
+    /* ---------------- 6. Honest Completeness (Consistent T_4) & Conditional Traceability ---------------- */
+    int p3_honest_accepts = 0, p3_trace_ok = 0;
+    int sf_honest_accepts = 0, sf_trace_ok = 0;
+    size_t sf_cda_req_bytes = 0, sf_cda_resp_bytes = 0;
     for (int t = 0; t < 500; ++t) {
         p3_drone_t d; p3_ta_record_t rec;
         p3_drone_register(&ta, &d, &rec, 98000ULL + (uint64_t)t, 8, 100ULL, 5000ULL);
         p3_issue_batch_tokens(&ta, &dea, &d, 2);
         p3_cda_req_t q; p3_cda_resp_t r; sc_t rA, rB; uint8_t sk_g[32], sk_d[32];
         p3_cda_request(&d, 0, dea.eid, gcs.gid, 400ULL, &rA, &q);
-        p3_cda_respond(&dea, &gcs, &q, 401ULL, &rB, &r, sk_g);
-        uint64_t uninit_T6 = 0ULL; /* Undefined T_6 != T_4 = 401 */
-        if (!p3_cda_finish(&ta, &d.psk[0], &rA, gcs.gid, &q, &r, uninit_T6, sk_d))
-            p3_t6_rejects++;
+        if (p3_cda_respond(&dea, &gcs, &q, 401ULL, &rB, &r, sk_g) &&
+            p3_cda_finish(&ta, &d.psk[0], &rA, gcs.gid, &q, &r, r.T4, sk_d) &&
+            memcmp(sk_g, sk_d, 32) == 0) {
+            p3_honest_accepts++;
+        }
+        {
+            ed_pt_t dh_ta; uint8_t mask8[8], traced_id[8];
+            ed_scalarmult_sc(&dh_ta, &ta.sk_TA, &dea.PK_DEA);
+            p3_trace_mask(&dh_ta, &q.m, mask8);
+            for (int b = 0; b < 8; ++b) traced_id[b] = q.tk.V[b] ^ mask8[b];
+            if (memcmp(traced_id, d.id, 8) == 0) p3_trace_ok++;
+        }
 
-        /* Honest SF-P3CDA completeness + TA conditional traceability check */
         sf_dea_t sdea; sf_dea_init(&sdea, 1ULL);
         sf_gcs_t sgcs; sf_gcs_init_from_p3(&sgcs, &gcs, &sdea);
         sf_drone_t sd; sf_ta_record_t srec;
@@ -1683,6 +1789,11 @@ int main(void) {
             memcmp(ssk_g, ssk_d, 32) == 0) {
             sf_honest_accepts++;
         }
+        if (t == 0) {
+            uint8_t wbuf1[256], wbuf2[256];
+            sf_cda_req_bytes = sf_serialize_cda_req(&sq, wbuf1);
+            sf_cda_resp_bytes = sf_serialize_cda_resp(&sr, wbuf2);
+        }
         ed_pt_t dh_ta; uint8_t mask8[8], traced_id[8];
         ed_scalarmult_sc(&dh_ta, &ta.sk_TA, &sdea.PK_DEA);
         p3_trace_mask(&dh_ta, &sq.m, mask8);
@@ -1690,7 +1801,7 @@ int main(void) {
         if (memcmp(traced_id, sd.id, 8) == 0) sf_trace_ok++;
     }
 
-    /* ---------------- Single-Core Latency Benchmarks ---------------- */
+    /* ---------------- 7. Single-Core Ed25519 Subgroup Latency Benchmarks ---------------- */
     const int B_ITERS = 400;
     sf_dea_t b_sdea; sf_dea_init(&b_sdea, 1ULL);
     sf_gcs_t b_sgcs; sf_gcs_init_from_p3(&b_sgcs, &gcs, &b_sdea);
@@ -1702,7 +1813,6 @@ int main(void) {
     }
     double sf_reg_ms = (now_ms() - t0) / B_ITERS;
 
-    /* Measure SF-P3CDA CDA request, respond (pairing-free!), finish */
     double sf_cda_req_ms = 0.0, sf_cda_resp_ms = 0.0, sf_cda_fin_ms = 0.0;
     for (int i = 0; i < B_ITERS; ++i) {
         sf_dea_init(&b_sdea, 1ULL);
@@ -1729,10 +1839,9 @@ int main(void) {
     sf_cda_resp_ms /= B_ITERS;
     sf_cda_fin_ms /= B_ITERS;
 
-    /* Revocation overhead scaling across batch sizes m in {2, 4, 8, 16}:
-     * Compare P3CDA C-repo sequential m-step revocation + honest-drone witness update (with N_valid = 8 active tokens)
-     * against SF-P3CDA atomic 1-frame delta-bitmap revocation + ZERO honest-drone witness update! */
-    double p3_dea_rev_ms[4], p3_honest_drone_upd_ms[4], sf_dea_rev_ms[4], sf_gcs_rev_ms[4];
+    /* Simulated revocation cost scaling over Ed25519 G_L across batch sizes m in {2, 4, 8, 16} */
+    double p3_model_dea_rev_ms[4], p3_model_survivor_upd_ms[4], sf_dea_rev_ms[4], sf_gcs_rev_ms[4];
+    size_t sf_rev_bytes[4] = {0};
     for (int bi = 0; bi < 4; ++bi) {
         int m_batch = BATCHES[bi];
         const int R_ITERS = 200;
@@ -1743,7 +1852,7 @@ int main(void) {
             p3_drone_register(&ta, &mal, &rmal, 400000ULL + (uint64_t)it, 16, 100ULL, 5000ULL);
             p3_drone_register(&ta, &hon, &rhon, 450000ULL + (uint64_t)it, 16, 100ULL, 5000ULL);
             p3_issue_batch_tokens(&ta, &rdea, &mal, m_batch);
-            p3_issue_batch_tokens(&ta, &rdea, &hon, 8); /* Honest drone holds 8 active tokens */
+            p3_issue_batch_tokens(&ta, &rdea, &hon, 8);
 
             sc_t z_list[16]; ed_pt_t acc_steps[16];
             double d0 = now_ms();
@@ -1751,14 +1860,12 @@ int main(void) {
                 p3_acc_elem(&mal.m[r], mal.tk[r].V, &z_list[r]);
                 p3_acc_remove(&rdea.Acc, &rdea.y_acc, &z_list[r], &acc_steps[r]);
                 rdea.Acc = acc_steps[r];
-                /* Also includes DEA Schnorr broadcast signature in p3cda.c line 605 */
                 ed_pt_t R_tmp; uint8_t Rb_tmp[32]; sc_t s_tmp;
                 sf_schnorr_sign(&rdea.sk_DEA, (const uint8_t *)z_list[r].w, 32, &R_tmp, Rb_tmp, &s_tmp);
                 g_sink ^= Rb_tmp[0];
             }
             p3_dea_sum += (now_ms() - d0);
 
-            /* Honest drone must update all 8 witnesses across all m_batch sequential broadcasts! */
             sc_t hon_x[8];
             for (int h = 0; h < 8; ++h) p3_acc_elem(&hon.m[h], hon.tk[h].V, &hon_x[h]);
             double u0 = now_ms();
@@ -1769,7 +1876,6 @@ int main(void) {
             }
             p3_upd_sum += (now_ms() - u0);
 
-            /* SF-P3CDA atomic 1-frame revocation */
             sf_dea_t sdea; sf_dea_init(&sdea, 1ULL);
             sf_gcs_t sgcs; sf_gcs_init_from_p3(&sgcs, &gcs, &sdea);
             sf_drone_t smal; sf_ta_record_t srmal;
@@ -1784,101 +1890,136 @@ int main(void) {
             double s2 = now_ms();
             sf_dea_sum += (s1 - s0);
             sf_gcs_sum += (s2 - s1);
+            if (it == 0) {
+                uint8_t rbuf[256];
+                sf_rev_bytes[bi] = sf_serialize_rev_delta(&u_rev, rbuf);
+            }
         }
-        p3_dea_rev_ms[bi] = p3_dea_sum / R_ITERS;
-        p3_honest_drone_upd_ms[bi] = p3_upd_sum / R_ITERS;
+        p3_model_dea_rev_ms[bi] = p3_dea_sum / R_ITERS;
+        p3_model_survivor_upd_ms[bi] = p3_upd_sum / R_ITERS;
         sf_dea_rev_ms[bi] = sf_dea_sum / R_ITERS;
         sf_gcs_rev_ms[bi] = sf_gcs_sum / R_ITERS;
     }
 
-    printf("\n[ATK-1 Theorem 1 CK Break] P3CDA: Corrupt(D_i)->GCS=%d/%d, Corrupt(GCS)->D_i=%d/%d, EphReveal=%d/%d\n",
-           p3_atk1a_wins, N_TRIALS, p3_atk1b_wins, N_TRIALS, p3_atk1c_wins, N_TRIALS);
-    printf("[ATK-1 Defense]            SF-P3CDA: eCK-Fresh=%d/%d, KCI=%d/%d, EphReveal=%d/%d\n",
-           sf_atk1a_eCK_fresh_wins, N_TRIALS, sf_atk1b_kci_wins, N_TRIALS, sf_atk1c_eph_wins, N_TRIALS);
-    printf("[ATK-2 PFS Break (VI-C5)]  P3CDA=%d/%d (100%% collapse) vs SF-P3CDA=%d/%d\n",
-           p3_atk2_pfs_breaks, N_TRIALS, sf_atk2_pfs_breaks, N_TRIALS);
-    printf("[ATK-3a Paper Insider MSK] P3CDA: sk_TA=%d/%d, GCS_forge=%d/%d, ID_unmask=%d/%d vs SF-P3CDA=%d/%d\n",
-           p3_atk3a_msk_extracted, N_TRIALS, p3_atk3a_gcs_forged, N_TRIALS, p3_atk3a_id_unmasked, N_TRIALS,
-           sf_atk3a_msk_extracted, N_TRIALS);
-    printf("[ATK-3b Code rroot Forge]  P3CDA (chengqi1223/P3CDA)=%d/%d vs SF-P3CDA (even w/ rroot leaked!)=%d/%d\n",
-           p3_atk3b_ch_forged, N_TRIALS, sf_atk3b_ch_forged_even_with_rroot, N_TRIALS);
+    /* Exact wire payload sizes from chengqi1223/P3CDA wire.c & crypto.h (IDS=8, HS=32, PS=65) */
+    const size_t P3_IDS = 8, P3_HS = 32, P3_PS = 65;
+    const size_t p3_wire_cda_req_bytes = P3_IDS + P3_PS + 8 + P3_IDS + P3_PS + P3_PS + P3_HS + 8 + 8; /* 267 B */
+    const size_t p3_wire_cda_resp_bytes = P3_PS + P3_PS + P3_PS + P3_HS + 8; /* 235 B */
+    const size_t p3_wire_rev_single_bytes = 8 + 8 + P3_HS + P3_PS + P3_PS + P3_HS; /* 210 B (BENCHMARK_REVOCATION.md l.20) */
+    const size_t p3_paper_analytical_cda_bytes = 432; /* bare_jrnl_new_sample4.tex Section VII-C line 823 */
+
+    printf("\n[ATK-1a/b Definitional] Literal l.413 1-Corrupt Impersonation: P3CDA D->G=%d/%d, G->D=%d/%d | SF-P3CDA D->G=%d/%d (excluded in standard CK/eCK)\n",
+           p3_literal_corrupt_drone_wins, N_TRIALS, p3_literal_corrupt_gcs_wins, N_TRIALS,
+           sf_literal_corrupt_drone_wins, N_TRIALS);
+    printf("[Basic KCI Sanity]      P3CDA=%d/%d | SF-P3CDA=%d/%d\n",
+           p3_kci_sanity_wins, N_TRIALS, sf_kci_sanity_wins, N_TRIALS);
+    printf("[ATK-2 Forward Secrecy] Two-Key (psk_k,sk_j): P3CDA=%d/%d vs SF-P3CDA=%d/%d | Drone-Only (psk_k): P3CDA=%d/%d vs SF-P3CDA=%d/%d\n",
+           p3_atk2_two_key_pfs_recovery, N_TRIALS, sf_atk2_two_key_schedule_match, N_TRIALS,
+           p3_drone_only_schedule_match, N_TRIALS, sf_drone_only_schedule_match, N_TRIALS);
+    printf("[ATK-3a Paper Insider]  Paper {r_DA,P_i,w}: sk_TA=%d/%d, GCS_mint=%d/%d, ID_unmask=%d/%d (wiped in chengqi1223/P3CDA & SF-P3CDA)\n",
+           p3_atk3a_msk_extracted, N_TRIALS, p3_atk3a_gcs_forged, N_TRIALS, p3_atk3a_id_unmasked, N_TRIALS);
+    printf("[ATK-3b r_root Coll.]   P3CDA (Paper & C-Repo)=%d/%d vs SF-P3CDA (key-cancel check w/ r_root)=%d/%d\n",
+           p3_atk3b_ch_forged, N_TRIALS, sf_atk3b_key_cancel_forged, N_TRIALS);
     for (int bi = 0; bi < 4; ++bi) {
-        printf("[ATK-4a Revocation m=%2d]   P3CDA surviving=%d/%d (%.2f%% total tokens active!) vs SF-P3CDA=%d/%d | "
-               "P3CDA DEA=%.3fms + HonestDroneUpd=%.3fms vs SF-P3CDA DEA=%.3fms + GCS=%.3fms + HonestDroneUpd=0.000ms\n",
-               BATCHES[bi], p3_rev_surviving_tokens[bi], p3_rev_total_sibling_tokens[bi],
-               100.0 * (double)(BATCHES[bi] - 1) / (double)BATCHES[bi],
-               sf_rev_surviving_tokens[bi], 500 * BATCHES[bi],
-               p3_dea_rev_ms[bi], p3_honest_drone_upd_ms[bi], sf_dea_rev_ms[bi], sf_gcs_rev_ms[bi]);
+        printf("[ATK-4a Revocation m=%2d] Paper 1-del surviving=%d/%d (%.2f%%) | C-Repo all-del=%d/%d | SF-P3CDA=%d/%d | "
+               "Ed25519 Model DEA=%.3fms + Surv8Upd=%.3fms vs SF DEA=%.3fms + GCS=%.3fms\n",
+               BATCHES[bi],
+               p3_paper_surviving_tokens[bi], total_batch_tokens[bi],
+               100.0 * (double)p3_paper_surviving_tokens[bi] / (double)total_batch_tokens[bi],
+               p3_code_surviving_tokens[bi], total_batch_tokens[bi],
+               sf_rev_surviving_tokens[bi], total_batch_tokens[bi],
+               p3_model_dea_rev_ms[bi], p3_model_survivor_upd_ms[bi],
+               sf_dea_rev_ms[bi], sf_gcs_rev_ms[bi]);
     }
-    printf("[ATK-4b Merkle Pad Reuse]  P3CDA linked=%d/%d (false_pos=%d) vs SF-P3CDA=%d/%d\n",
-           p3_merkle_xor_linked, N_TRIALS, p3_merkle_false_pos, sf_merkle_xor_linked, N_TRIALS);
-    printf("[ATK-4c Undefined T_6]     P3CDA honest rejects=%d/500 vs SF-P3CDA honest accepts=%d/500 (trace=%d/500)\n",
-           p3_t6_rejects, sf_honest_accepts, sf_trace_ok);
-    printf("[SF-P3CDA Single-Core]     Reg(N=16)=%.3f ms | CDA Req=%.3f ms, Resp(0-pairing)=%.3f ms, Fin=%.3f ms (Total=%.3f ms)\n",
+    printf("[ATK-4b Merkle N=16]    Paper 1-pad (leaves 0 vs 1)=%d/%d (false_pos=%d) | C-Repo proof_seed=%d/%d | SF-P3CDA=%d/%d\n",
+           p3_paper_merkle_linked, N_TRIALS, p3_merkle_false_pos, p3_code_merkle_linked, N_TRIALS, sf_merkle_linked, N_TRIALS);
+    printf("[Completeness (T_4)]    P3CDA accept=%d/500, trace=%d/500 | SF-P3CDA accept=%d/500, trace=%d/500\n",
+           p3_honest_accepts, p3_trace_ok, sf_honest_accepts, sf_trace_ok);
+    printf("[SF-P3CDA Latency]      Reg(N=16)=%.3f ms | CDA Req=%.3f ms, Resp=%.3f ms, Fin=%.3f ms (Total=%.3f ms)\n",
            sf_reg_ms, sf_cda_req_ms, sf_cda_resp_ms, sf_cda_fin_ms,
            sf_cda_req_ms + sf_cda_resp_ms + sf_cda_fin_ms);
+    printf("[Wire Payloads]         CDA: P3CDA paper=%zu B / wire.c=%zu B vs SF-P3CDA=%zu B | Rev(m=8): wire.c=%zu B vs SF-P3CDA=%zu B\n",
+           p3_paper_analytical_cda_bytes, p3_wire_cda_req_bytes + p3_wire_cda_resp_bytes,
+           sf_cda_req_bytes + sf_cda_resp_bytes, 8 * p3_wire_rev_single_bytes, sf_rev_bytes[2]);
 
-    FILE *fp = fopen("benchmark_results.json", "w");
+    FILE *fp = fopen(json_out_path, "w");
     if (fp) {
         fprintf(fp, "{\n");
-        fprintf(fp, "  \"machine\": \"x86_64-workstation (AMD Ryzen Threadripper 7960X 24C/48T, single-core C11 -O3, prime-order Ed25519 subgroup G_L)\",\n");
-        fprintf(fp, "  \"target_paper\": \"arXiv:2607.12288v1 (Hou, Li, Zhu, You & Wang) + github.com/chengqi1223/P3CDA\",\n");
-        fprintf(fp, "  \"trials_per_attack\": %d,\n", N_TRIALS);
-        fprintf(fp, "  \"atk1_ck_ake\": {\n");
-        fprintf(fp, "    \"p3cda_corrupt_drone_to_gcs\": [%d, %d],\n", p3_atk1a_wins, N_TRIALS);
-        fprintf(fp, "    \"p3cda_corrupt_gcs_to_drone\": [%d, %d],\n", p3_atk1b_wins, N_TRIALS);
-        fprintf(fp, "    \"p3cda_ephemeral_reveal\": [%d, %d],\n", p3_atk1c_wins, N_TRIALS);
-        fprintf(fp, "    \"sf_p3cda_eck_fresh\": [%d, %d],\n", sf_atk1a_eCK_fresh_wins, N_TRIALS);
-        fprintf(fp, "    \"sf_p3cda_kci\": [%d, %d],\n", sf_atk1b_kci_wins, N_TRIALS);
-        fprintf(fp, "    \"sf_p3cda_ephemeral_reveal\": [%d, %d]\n", sf_atk1c_eph_wins, N_TRIALS);
+        fprintf(fp, "  \"environment\": \"Single-core native C11 simulation (clang -O3 -std=c11, 256-bit prime-order Ed25519 subgroup G_L; does not execute MIRACL Core BN254)\",\n");
+        fprintf(fp, "  \"target_paper\": \"arXiv:2607.12288v1 (Hou, Li, Zhu, You & Wang) and github.com/chengqi1223/P3CDA\",\n");
+        fprintf(fp, "  \"trials_per_check\": %d,\n", N_TRIALS);
+        fprintf(fp, "  \"atk1ab_freshness_definition_check\": {\n");
+        fprintf(fp, "    \"p3cda_literal_line413_corrupt_drone\": [%d, %d],\n", p3_literal_corrupt_drone_wins, N_TRIALS);
+        fprintf(fp, "    \"p3cda_literal_line413_corrupt_gcs\": [%d, %d],\n", p3_literal_corrupt_gcs_wins, N_TRIALS);
+        fprintf(fp, "    \"sf_p3cda_literal_line413_corrupt_drone\": [%d, %d],\n", sf_literal_corrupt_drone_wins, N_TRIALS);
+        fprintf(fp, "    \"p3cda_kci_zero_substitute_sanity\": [%d, %d],\n", p3_kci_sanity_wins, N_TRIALS);
+        fprintf(fp, "    \"sf_p3cda_kci_zero_substitute_sanity\": [%d, %d]\n", sf_kci_sanity_wins, N_TRIALS);
         fprintf(fp, "  },\n");
-        fprintf(fp, "  \"atk2_pfs\": {\n");
-        fprintf(fp, "    \"p3cda_historical_key_recovery\": [%d, %d],\n", p3_atk2_pfs_breaks, N_TRIALS);
-        fprintf(fp, "    \"sf_p3cda_historical_key_recovery\": [%d, %d]\n", sf_atk2_pfs_breaks, N_TRIALS);
+        fprintf(fp, "  \"atk2_forward_secrecy\": {\n");
+        fprintf(fp, "    \"p3cda_paper_two_key_recovery\": [%d, %d],\n", p3_atk2_two_key_pfs_recovery, N_TRIALS);
+        fprintf(fp, "    \"p3cda_code_two_key_recovery\": [%d, %d],\n", p3_atk2_two_key_pfs_recovery, N_TRIALS);
+        fprintf(fp, "    \"sf_p3cda_two_key_schedule_sanity\": [%d, %d],\n", sf_atk2_two_key_schedule_match, N_TRIALS);
+        fprintf(fp, "    \"p3cda_drone_only_schedule_sanity\": [%d, %d],\n", p3_drone_only_schedule_match, N_TRIALS);
+        fprintf(fp, "    \"sf_p3cda_drone_only_schedule_sanity\": [%d, %d]\n", sf_drone_only_schedule_match, N_TRIALS);
         fprintf(fp, "  },\n");
         fprintf(fp, "  \"atk3_insider\": {\n");
         fprintf(fp, "    \"p3cda_paper_msk_extraction\": [%d, %d],\n", p3_atk3a_msk_extracted, N_TRIALS);
         fprintf(fp, "    \"p3cda_paper_rogue_gcs_forgery\": [%d, %d],\n", p3_atk3a_gcs_forged, N_TRIALS);
         fprintf(fp, "    \"p3cda_paper_global_deanonymization\": [%d, %d],\n", p3_atk3a_id_unmasked, N_TRIALS);
-        fprintf(fp, "    \"p3cda_code_rroot_chameleon_forgery\": [%d, %d],\n", p3_atk3b_ch_forged, N_TRIALS);
-        fprintf(fp, "    \"sf_p3cda_msk_extraction\": [%d, %d],\n", sf_atk3a_msk_extracted, N_TRIALS);
-        fprintf(fp, "    \"sf_p3cda_rroot_leaked_chameleon_forgery\": [%d, %d]\n", sf_atk3b_ch_forged_even_with_rroot, N_TRIALS);
+        fprintf(fp, "    \"p3cda_code_stores_rda_w\": false,\n");
+        fprintf(fp, "    \"sf_p3cda_stores_rda_w\": false,\n");
+        fprintf(fp, "    \"p3cda_paper_and_code_rroot_collision\": [%d, %d],\n", p3_atk3b_ch_forged, N_TRIALS);
+        fprintf(fp, "    \"sf_p3cda_rroot_key_cancel_regression\": [%d, %d]\n", sf_atk3b_key_cancel_forged, N_TRIALS);
         fprintf(fp, "  },\n");
         fprintf(fp, "  \"atk4_revocation_and_privacy\": {\n");
         fprintf(fp, "    \"batch_sizes\": [2, 4, 8, 16],\n");
-        fprintf(fp, "    \"p3cda_paper_surviving_siblings\": [%d, %d, %d, %d],\n",
-                p3_rev_surviving_tokens[0], p3_rev_surviving_tokens[1], p3_rev_surviving_tokens[2], p3_rev_surviving_tokens[3]);
-        fprintf(fp, "    \"p3cda_paper_total_siblings\": [%d, %d, %d, %d],\n",
-                p3_rev_total_sibling_tokens[0], p3_rev_total_sibling_tokens[1], p3_rev_total_sibling_tokens[2], p3_rev_total_sibling_tokens[3]);
+        fprintf(fp, "    \"revocation_trials_per_batch\": %d,\n", REV_TRIALS);
+        fprintf(fp, "    \"total_batch_tokens\": [%d, %d, %d, %d],\n",
+                total_batch_tokens[0], total_batch_tokens[1], total_batch_tokens[2], total_batch_tokens[3]);
+        fprintf(fp, "    \"p3cda_paper_single_del_surviving_tokens\": [%d, %d, %d, %d],\n",
+                p3_paper_surviving_tokens[0], p3_paper_surviving_tokens[1], p3_paper_surviving_tokens[2], p3_paper_surviving_tokens[3]);
+        fprintf(fp, "    \"p3cda_code_all_del_surviving_tokens\": [%d, %d, %d, %d],\n",
+                p3_code_surviving_tokens[0], p3_code_surviving_tokens[1], p3_code_surviving_tokens[2], p3_code_surviving_tokens[3]);
         fprintf(fp, "    \"sf_p3cda_surviving_tokens\": [%d, %d, %d, %d],\n",
                 sf_rev_surviving_tokens[0], sf_rev_surviving_tokens[1], sf_rev_surviving_tokens[2], sf_rev_surviving_tokens[3]);
-        fprintf(fp, "    \"p3cda_merkle_pad_reuse_linked\": [%d, %d],\n", p3_merkle_xor_linked, N_TRIALS);
-        fprintf(fp, "    \"sf_p3cda_merkle_linked\": [%d, %d],\n", sf_merkle_xor_linked, N_TRIALS);
-        fprintf(fp, "    \"p3cda_undefined_t6_rejects\": [%d, 500],\n", p3_t6_rejects);
+        fprintf(fp, "    \"p3cda_paper_merkle_adjacent_leaf_linked\": [%d, %d],\n", p3_paper_merkle_linked, N_TRIALS);
+        fprintf(fp, "    \"p3cda_paper_merkle_false_positives\": [%d, %d],\n", p3_merkle_false_pos, N_TRIALS);
+        fprintf(fp, "    \"p3cda_code_proof_seed_linked\": [%d, %d],\n", p3_code_merkle_linked, N_TRIALS);
+        fprintf(fp, "    \"sf_p3cda_merkle_linked\": [%d, %d],\n", sf_merkle_linked, N_TRIALS);
+        fprintf(fp, "    \"p3cda_consistent_t4_honest_accepts\": [%d, 500],\n", p3_honest_accepts);
+        fprintf(fp, "    \"p3cda_conditional_trace\": [%d, 500],\n", p3_trace_ok);
         fprintf(fp, "    \"sf_p3cda_honest_accepts\": [%d, 500],\n", sf_honest_accepts);
         fprintf(fp, "    \"sf_p3cda_conditional_trace\": [%d, 500]\n", sf_trace_ok);
         fprintf(fp, "  },\n");
-        fprintf(fp, "  \"latency_ms\": {\n");
+        fprintf(fp, "  \"latency_ed25519_model_ms\": {\n");
         fprintf(fp, "    \"sf_reg_n16_ms\": %.4f,\n", sf_reg_ms);
         fprintf(fp, "    \"sf_cda_req_ms\": %.4f,\n", sf_cda_req_ms);
         fprintf(fp, "    \"sf_cda_resp_ms\": %.4f,\n", sf_cda_resp_ms);
         fprintf(fp, "    \"sf_cda_fin_ms\": %.4f,\n", sf_cda_fin_ms);
         fprintf(fp, "    \"sf_cda_total_ms\": %.4f,\n", sf_cda_req_ms + sf_cda_resp_ms + sf_cda_fin_ms);
-        fprintf(fp, "    \"p3cda_code_dea_rev_ms\": [%.4f, %.4f, %.4f, %.4f],\n",
-                p3_dea_rev_ms[0], p3_dea_rev_ms[1], p3_dea_rev_ms[2], p3_dea_rev_ms[3]);
-        fprintf(fp, "    \"p3cda_code_honest_drone_8tok_upd_ms\": [%.4f, %.4f, %.4f, %.4f],\n",
-                p3_honest_drone_upd_ms[0], p3_honest_drone_upd_ms[1], p3_honest_drone_upd_ms[2], p3_honest_drone_upd_ms[3]);
+        fprintf(fp, "    \"seq_acc_model_dea_rev_ms\": [%.4f, %.4f, %.4f, %.4f],\n",
+                p3_model_dea_rev_ms[0], p3_model_dea_rev_ms[1], p3_model_dea_rev_ms[2], p3_model_dea_rev_ms[3]);
+        fprintf(fp, "    \"seq_acc_model_survivor_8tok_upd_ms\": [%.4f, %.4f, %.4f, %.4f],\n",
+                p3_model_survivor_upd_ms[0], p3_model_survivor_upd_ms[1], p3_model_survivor_upd_ms[2], p3_model_survivor_upd_ms[3]);
         fprintf(fp, "    \"sf_p3cda_dea_rev_ms\": [%.4f, %.4f, %.4f, %.4f],\n",
                 sf_dea_rev_ms[0], sf_dea_rev_ms[1], sf_dea_rev_ms[2], sf_dea_rev_ms[3]);
-        fprintf(fp, "    \"sf_p3cda_gcs_rev_ms\": [%.4f, %.4f, %.4f, %.4f],\n",
+        fprintf(fp, "    \"sf_p3cda_gcs_rev_ms\": [%.4f, %.4f, %.4f, %.4f]\n",
                 sf_gcs_rev_ms[0], sf_gcs_rev_ms[1], sf_gcs_rev_ms[2], sf_gcs_rev_ms[3]);
-        fprintf(fp, "    \"sf_p3cda_honest_drone_upd_ms\": [0.0, 0.0, 0.0, 0.0]\n");
         fprintf(fp, "  },\n");
-        fprintf(fp, "  \"wire_bytes\": {\n");
-        fprintf(fp, "    \"p3cda_cda_req_resp_bn254_bytes\": 542,\n");
-        fprintf(fp, "    \"sf_p3cda_cda_req_resp_ed25519_bytes\": 306,\n");
-        fprintf(fp, "    \"p3cda_code_rev_broadcast_m8_bytes\": 1416,\n");
-        fprintf(fp, "    \"sf_p3cda_rev_broadcast_m8_bytes\": 96\n");
+        fprintf(fp, "  \"wire_payload_bytes\": {\n");
+        fprintf(fp, "    \"p3cda_paper_analytical_cda_bytes\": %zu,\n", p3_paper_analytical_cda_bytes);
+        fprintf(fp, "    \"p3cda_wire_c_cda_req_bytes\": %zu,\n", p3_wire_cda_req_bytes);
+        fprintf(fp, "    \"p3cda_wire_c_cda_resp_bytes\": %zu,\n", p3_wire_cda_resp_bytes);
+        fprintf(fp, "    \"p3cda_wire_c_cda_total_bytes\": %zu,\n", p3_wire_cda_req_bytes + p3_wire_cda_resp_bytes);
+        fprintf(fp, "    \"sf_p3cda_cda_req_bytes\": %zu,\n", sf_cda_req_bytes);
+        fprintf(fp, "    \"sf_p3cda_cda_resp_bytes\": %zu,\n", sf_cda_resp_bytes);
+        fprintf(fp, "    \"sf_p3cda_cda_total_bytes\": %zu,\n", sf_cda_req_bytes + sf_cda_resp_bytes);
+        fprintf(fp, "    \"p3cda_wire_c_rev_per_token_bytes\": %zu,\n", p3_wire_rev_single_bytes);
+        fprintf(fp, "    \"p3cda_wire_c_rev_m_bytes\": [%zu, %zu, %zu, %zu],\n",
+                2 * p3_wire_rev_single_bytes, 4 * p3_wire_rev_single_bytes,
+                8 * p3_wire_rev_single_bytes, 16 * p3_wire_rev_single_bytes);
+        fprintf(fp, "    \"sf_p3cda_rev_m_bytes\": [%zu, %zu, %zu, %zu]\n",
+                sf_rev_bytes[0], sf_rev_bytes[1], sf_rev_bytes[2], sf_rev_bytes[3]);
         fprintf(fp, "  }\n");
         fprintf(fp, "}\n");
         fclose(fp);
